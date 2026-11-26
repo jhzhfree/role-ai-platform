@@ -478,7 +478,11 @@ export async function advance(
           )
         ).rows[0];
         if (prior.case_id !== c.id)
-          result.exceptions.push({ invoice, rule: 'previous_case_candidate' });
+          result.exceptions.push({
+            invoice,
+            rule: 'previous_case_candidate',
+            prior_case_id: prior.case_id,
+          });
       }
       c.data.review = result;
       if (!result.exceptions.length) c.stage = 'AWAITING_ACCEPTANCE';

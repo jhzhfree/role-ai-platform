@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { ExpenseReview, InvoiceEditor, invoiceInputs } from './expenses';
 import {
   actionNames as actions,
   ReceiptCard,
@@ -458,11 +459,18 @@ function App() {
                   <pre>{JSON.stringify(chosen.usage, null, 2)}</pre>
                 </section>
               )}
-              {chosen.review && (
-                <section>
-                  <h2>财务预审</h2>
-                  <pre>{JSON.stringify(chosen.review, null, 2)}</pre>
-                </section>
+              {chosen.work_pack_version === EXPENSE && (
+                <ExpenseReview
+                  key={chosen.case_id + '/' + chosen.plan_revision}
+                  lines={chosen.plan.lines}
+                  review={chosen.review}
+                  openCase={(related) => {
+                    select(related);
+                    show('');
+                    setNote('');
+                    err('');
+                  }}
+                />
               )}
               {chosen.approvals.length > 0 && (
                 <section>
@@ -604,10 +612,8 @@ function PlanForm({
       className="editor"
       onSubmit={(e) => {
         e.preventDefault();
-        const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<
-          string,
-          string
-        >;
+        const form = new FormData(e.currentTarget);
+        const f = Object.fromEntries(form) as Record<string, string>;
         let plan: Obj = { goal: f.goal, source_version: f.source_version };
         if (pack === CHANGE)
           Object.assign(plan, {
@@ -623,15 +629,7 @@ function PlanForm({
         else
           Object.assign(plan, {
             applicant: f.applicant,
-            lines: f.lines
-              .split('\n')
-              .filter((s) => s.trim())
-              .map((s) => {
-                const [invoice, amount_minor, currency, source_ref] = s
-                  .split('|')
-                  .map((v) => v.trim());
-                return { invoice, amount_minor, currency, source_ref };
-              }),
+            lines: invoiceInputs(form),
           });
         void save(
           c
@@ -688,22 +686,7 @@ function PlanForm({
       ) : (
         <>
           {field('申请人', 'applicant')}
-          <label>
-            票据（每行依次为票号 | 金额分 | 币种 | 原件定位）
-            <textarea
-              name="lines"
-              required
-              defaultValue={
-                p.lines
-                  ?.map((l: Obj) =>
-                    [l.invoice, l.amount_minor, l.currency, l.source_ref].join(
-                      '|',
-                    ),
-                  )
-                  .join('\n') ?? ''
-              }
-            />
-          </label>
+          <InvoiceEditor initial={p.lines} />
         </>
       )}
       {c && field('修订原因', 'reason')}

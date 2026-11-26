@@ -339,7 +339,9 @@ test('费用预审完成、跨案件重复候选、例外 OA 与财务交接', a
   assert.equal(c.stage, 'ANALYZING');
   assert.deepEqual(c.review.totals_minor, { CNY: '3800', USD: '100' });
   assert.ok(
-    c.review.exceptions.some((r) => r.rule === 'previous_case_candidate'),
+    c.review.exceptions.some(
+      (r) => r.rule === 'previous_case_candidate' && r.prior_case_id === id,
+    ),
   );
   assert.ok(c.review.exceptions.some((r) => r.rule === 'missing_invoice'));
   await requestDecision(id2);
@@ -550,4 +552,48 @@ test('回执认领、交接和只读回查：晚到单据完成原财务动作',
   } finally {
     await op('receipt-visibility', { ...fault, visible: true });
   }
+});
+
+test('费用逐行预审保留原件定位、例外依据和分币种精确合计', async () => {
+  const invoice = randomUUID();
+  const rows = [
+    line(invoice, '500000'),
+    line(invoice, '500001'),
+    line('', '0', 'KWD'),
+    line(randomUUID(), '999999999999999', 'JPY'),
+    line(randomUUID(), '999999999999999', 'JPY'),
+  ];
+  rows[1].source_ref = '附件 A|第 2 页';
+  const id = await create(expense(rows));
+  await change(id, 'start', {});
+  const c = await until(id, (c) => c.review);
+  assert.deepEqual(c.review.totals_minor, {
+    CNY: '1000001',
+    KWD: '0',
+    JPY: '1999999999999998',
+  });
+  assert.equal(c.review.fields[1].source_ref, rows[1].source_ref);
+  assert.deepEqual(
+    c.review.fields.map((f) => f.line),
+    [1, 2, 3, 4, 5],
+  );
+  assert.equal(
+    c.review.exceptions.some((e) => e.line === 1),
+    false,
+  );
+  assert.deepEqual(
+    c.review.exceptions.filter((e) => e.line === 2).map((e) => e.rule),
+    ['duplicate_invoice', 'finance_review_required'],
+  );
+  assert.deepEqual(
+    c.review.exceptions.find((e) => e.line === 2 && e.reasons).reasons,
+    ['above_limit'],
+  );
+  assert.deepEqual(
+    c.review.exceptions.find((e) => e.line === 3 && e.reasons).reasons,
+    ['foreign_currency', 'zero_amount'],
+  );
+  await requestDecision(id);
+  const frozen = (await read(id)).approvals[0].snapshot.review;
+  assert.deepEqual(frozen, c.review);
 });

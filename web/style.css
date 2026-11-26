@@ -327,3 +327,87 @@ pre {
   border: 1px solid #dec59e;
   border-radius: 6px;
 }
+.invoiceEditor fieldset {
+  border: 1px solid #c7d6ce;
+  border-radius: 8px;
+  padding: 8px 16px 14px;
+  margin: 14px 0;
+}
+.invoiceEditor legend {
+  padding: 0 6px;
+  font-weight: 650;
+}
+.invoiceGrid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1.5fr;
+  gap: 0.8rem;
+}
+.invoiceGrid input {
+  min-width: 0;
+}
+.fieldError {
+  color: #943d27;
+}
+.expenseTotals {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.expenseTotals div {
+  background: #e0eee5;
+  padding: 8px 14px;
+  border-radius: 6px;
+}
+.expenseTotals dd {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.issueFilter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.issueFilter input {
+  width: auto;
+}
+.invoiceTable {
+  overflow-x: auto;
+}
+.invoiceTable table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.invoiceTable th,
+.invoiceTable td {
+  vertical-align: top;
+  padding: 10px 9px;
+  border-bottom: 1px solid #cddbd3;
+  overflow-wrap: anywhere;
+}
+.invoiceTable td:nth-child(2) {
+  font-variant-numeric: tabular-nums;
+}
+.invoiceTable ul {
+  margin: 0;
+  padding-left: 1rem;
+}
+.inlineLink {
+  display: block;
+  background: transparent;
+  color: #215a48;
+  text-decoration: underline;
+  padding: 3px 0;
+}
+@media (max-width: 600px) {
+  .invoiceGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .invoiceGrid label:first-child {
+    grid-column: span 2;
+  }
+  .invoiceTable table {
+    min-width: 520px;
+  }
+}

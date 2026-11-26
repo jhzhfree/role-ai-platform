@@ -17,8 +17,15 @@ def review(plan):
             issues.append({"line": index, "rule": "missing_invoice"})
         elif invoice in seen:
             issues.append({"line": index, "rule": "duplicate_invoice"})
-        if line["currency"] != "CNY" or amount > 500000 or amount == 0:
-            issues.append({"line": index, "rule": "finance_review_required"})
+        reasons = []
+        if line["currency"] != "CNY":
+            reasons.append("foreign_currency")
+        elif amount > 500000:
+            reasons.append("above_limit")
+        if amount == 0:
+            reasons.append("zero_amount")
+        if reasons:
+            issues.append({"line": index, "rule": "finance_review_required", "reasons": reasons})
         seen.add(invoice)
         fields.append({**line, "invoice": invoice, "line": index})
     return {"policy": plan["policy"], "fields": fields, "exceptions": issues,
