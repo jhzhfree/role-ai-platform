@@ -21,6 +21,7 @@ import {
   type AnalysisJob,
 } from './analysis';
 import { pendingLookup, finishLookup } from './receipt-reviews';
+import { checkResults } from './change-review';
 import { prepare } from './commands';
 import { CHANGE, EXPENSE } from './packs';
 
@@ -501,7 +502,7 @@ export async function advance(
         c.stage !== 'IMPLEMENTING'
       )
         return;
-      const checks = c.data.plan.checks as string[];
+      const checks = checkResults(c.data.plan.checks, r.checks);
       if (
         r.commit !== j.draft.commit ||
         r.repository !== c.data.plan.repository ||
@@ -509,17 +510,12 @@ export async function advance(
         !r.run_id ||
         !/^[0-9a-f]{64}$/.test(r.artifact_sha256) ||
         !Array.isArray(r.checks) ||
-        !checks.every((n) => r.checks.some((k: Data) => k.name === n))
+        checks.some((c) => c.result === 'MISSING' || c.result === 'AMBIGUOUS')
       ) {
         await hold(db, c, 'CI 证明与冻结测试集或指定提交不一致');
         return;
       }
-      if (
-        r.status === 'PASSED' &&
-        checks.every((n) =>
-          r.checks.some((k: Data) => k.name === n && k.passed === true),
-        )
-      ) {
+      if (r.status === 'PASSED' && checks.every((c) => c.result === 'PASSED')) {
         c.data.ci = r;
         c.stage = 'AWAITING_ACCEPTANCE';
       } else {

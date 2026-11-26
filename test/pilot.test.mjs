@@ -180,6 +180,13 @@ test('旧 OA 结论保留，新方案等待新批准', async () => {
     status: 'APPROVED',
     approver: 'reviewer',
   });
+  await until(id, (c) =>
+    c.history.some(
+      (h) =>
+        h.kind === 'PriorDecisionObserved' &&
+        h.detail.instance === old.approvals[0].instance,
+    ),
+  );
   await requestDecision(id);
   const c = await until(id, (c) => c.approvals[1]?.instance);
   assert.equal(c.stage, 'AWAITING_DECISION');
@@ -596,4 +603,86 @@ test('费用逐行预审保留原件定位、例外依据和分币种精确合�
   await requestDecision(id);
   const frozen = (await read(id)).approvals[0].snapshot.review;
   assert.deepEqual(frozen, c.review);
+});
+
+test('签收时复核冻结检查项，矛盾的同名结果支持退回返工', async () => {
+  const id = await changeCase();
+  await task(id);
+  await submitPatch(patch, id);
+  const original = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  assert.deepEqual(original.change_review.problems, []);
+  // Model a candidate already awaiting review under the older CI contract.
+  const db = new pg.Client({
+    host: '127.0.0.1',
+    port: +process.env.PG_PORT,
+    database: 'platform',
+    user: 'platform_api',
+    password: process.env.DB_PASSWORD,
+  });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query("SELECT set_config('app.tenant_id',$1,true)", [
+      process.env.TENANT_ID,
+    ]);
+    const checks = [
+      ...original.ci.checks,
+      { name: original.plan.checks[0], passed: false },
+    ];
+    await db.query(
+      "UPDATE cases SET data=jsonb_set(data,'{ci,checks}',$2::jsonb),version=version+1 WHERE id=$1",
+      [id, JSON.stringify(checks)],
+    );
+    await db.query('COMMIT');
+  } finally {
+    await db.end();
+  }
+  const c = await read(id);
+  assert.ok(c.change_review.checks.some((x) => x.result === 'AMBIGUOUS'));
+  const result = await call('/v1/cases/' + id + '/acceptances', {
+    version: c.version,
+    body: {
+      evidence_bundle_digest: c.candidate.digest,
+      outcome: 'ACCEPTED',
+      comment: '核对',
+    },
+  });
+  assert.equal(result.status, 409);
+  assert.equal(result.data.code, 'ACCEPTANCE_EVIDENCE_MISMATCH');
+  assert.equal(
+    (await read(id)).actions.some((a) => a.kind === 'project.attach'),
+    false,
+  );
+  await change(id, 'acceptances', {
+    evidence_bundle_digest: c.candidate.digest,
+    outcome: 'RETURNED',
+    comment: '请核对 CI 数据',
+  });
+  assert.equal((await read(id)).stage, 'IMPLEMENTING');
+});
+
+test('修订后签收对照当前项目更正动作，并保留最初项目包单号', async () => {
+  const id = await changeCase();
+  const first = await task(id);
+  await change(id, 'plans', {
+    reason: '调整范围和工时',
+    plan: { ...first.plan, scope: '修订后的实际发令范围', hours: 3 },
+  });
+  await requestDecision(id);
+  await approve(id);
+  await until(id, (c) => c.task);
+  await submitPatch(patch, id);
+  const c = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  assert.equal(c.projectReceipt.kind, 'project.amend');
+  assert.equal(c.projectReceipt.object_id, first.projectReceipt.external_id);
+  assert.equal(c.change_review.project_terms.scope, '修订后的实际发令范围');
+  assert.equal(c.change_review.project_terms.amount_minor, '60000');
+  assert.deepEqual(c.change_review.problems, []);
+  await accept(id, c);
+  const done = await waitStage(id, 'ACCEPTED');
+  assert.deepEqual(
+    done.change_review.project_terms,
+    c.change_review.project_terms,
+  );
+  assert.equal(done.acceptedBundle.digest, c.candidate.digest);
 });

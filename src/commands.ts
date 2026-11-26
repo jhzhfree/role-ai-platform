@@ -1,3 +1,4 @@
+import { changeReview } from './change-review';
 import { caseReviews } from './receipt-reviews';
 import type { PoolClient } from 'pg';
 import {
@@ -192,6 +193,26 @@ export async function accept(db: PoolClient, c: Row, a: Actor, b: Data) {
       c.stage = 'NEEDS_REVISION';
     }
   } else {
+    if (c.pack === CHANGE) {
+      const {
+        rows: [decision],
+      } = await db.query(
+        'SELECT id,status,digest,snapshot,instance FROM approvals WHERE case_id=$1 AND revision=$2',
+        [c.id, c.revision],
+      );
+      check(
+        !c.data.hold &&
+          decision?.status === 'APPROVED' &&
+          Date.parse(decision.snapshot.valid_until) > Date.now(),
+        409,
+        'APPROVAL_NOT_ACTIVE',
+      );
+      check(
+        !(await changeReview(db, evidence.bundle, decision)).problems.length,
+        409,
+        'ACCEPTANCE_EVIDENCE_MISMATCH',
+      );
+    }
     c.data.acceptance = record;
     c.data.acceptedBundle = evidence;
     c.stage = 'FINALIZING';
@@ -366,6 +387,15 @@ export async function view(db: PoolClient, c: Row) {
     )
   ).rows;
   const { task, ...data } = c.data;
+  const currentCandidate =
+    c.stage === 'AWAITING_ACCEPTANCE' ? candidate(c) : null;
+  const evidence = currentCandidate ?? c.data.acceptedBundle;
+  const decision =
+    evidence && approvals.find((d) => d.id === evidence.bundle.approval?.id);
+  const review =
+    c.pack === CHANGE && evidence
+      ? await changeReview(db, evidence.bundle, decision)
+      : null;
   return {
     ...receiptView(c),
     project: c.project,
@@ -381,9 +411,18 @@ export async function view(db: PoolClient, c: Row) {
           generation: task.generation,
         }
       : null,
-    candidate: c.stage === 'AWAITING_ACCEPTANCE' ? candidate(c) : null,
+    candidate: currentCandidate,
+    change_review: review && {
+      ...review,
+      approval_active:
+        !!decision &&
+        decision.status === 'APPROVED' &&
+        !c.data.hold &&
+        c.data.active &&
+        Date.parse(decision.snapshot.valid_until) > Date.now(),
+    },
     history,
-    receipt_reviews: await caseReviews(db,c.id),
+    receipt_reviews: await caseReviews(db, c.id),
     actions,
     approvals,
   };
@@ -411,9 +450,17 @@ export async function idempotent(
   if (prev) {
     if (prev.case_id) {
       const current = await getCase(db, prev.case_id, a.project);
-      check(a.role !== 'finance' || current.pack === EXPENSE, 404, 'CASE_NOT_FOUND');
+      check(
+        a.role !== 'finance' || current.pack === EXPENSE,
+        404,
+        'CASE_NOT_FOUND',
+      );
       if (path.endsWith('/acceptances')) {
-        check(a.role === (current.pack === EXPENSE ? 'finance' : 'owner'), 403, 'REVIEWER_ROLE_REQUIRED');
+        check(
+          a.role === (current.pack === EXPENSE ? 'finance' : 'owner'),
+          403,
+          'REVIEWER_ROLE_REQUIRED',
+        );
       }
     }
     check(prev.digest === bound, 409, 'IDEMPOTENCY_CONFLICT');

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { ChangeEvidence, AcceptanceForm, formatCny } from './acceptance';
 import { ExpenseReview, InvoiceEditor, invoiceInputs } from './expenses';
 import {
   actionNames as actions,
@@ -51,6 +52,11 @@ async function request(path: string, init: RequestInit = {}) {
         ? '案件已有新进展，请按最新版本重试。'
         : ((
             {
+              APPROVAL_NOT_ACTIVE:
+                '当前批准已失效或案件已暂停，请重新核对审批。',
+              ACCEPTANCE_EVIDENCE_MISMATCH:
+                '交付证据与冻结要求不一致，请核对后退回返工或修订方案。',
+              CANDIDATE_CHANGED: '候选证据已更新，请核对新版本并重新填写意见。',
               RECEIPT_NO_LONGER_PENDING: '该动作已有新结果，请刷新案件。',
               RECEIPT_ALREADY_CLAIMED: '这笔回执已被认领。',
               RECEIPT_CLAIM_REQUIRED: '请先认领这笔回执。',
@@ -87,12 +93,6 @@ async function download(path: string, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const curr = (v: string) => {
-  const n = BigInt(v);
-  return (
-    (n / 100n).toLocaleString('zh-CN') + '.' + String(n % 100n).padStart(2, '0')
-  );
-};
 function App() {
   const [me, setMe] = useState<Obj | null>(null),
     [list, setList] = useState<Obj[]>([]),
@@ -103,7 +103,6 @@ function App() {
   const [error, err] = useState(''),
     [busy, work] = useState(false),
     [form, show] = useState(''),
-    [note, setNote] = useState(''),
     [filter, setFilter] = useState('');
   async function refresh() {
     const l = await get('/v1/cases');
@@ -146,7 +145,6 @@ function App() {
   async function command(op: string, b: Obj) {
     if (!c) return;
     await post('/v1/cases/' + c.case_id + '/' + op, b, c.version);
-    setNote('');
     await refresh();
   }
   if (!me)
@@ -199,7 +197,6 @@ function App() {
               setMe(null);
               setList([]);
               setFilter('');
-              setNote('');
               showQueue(false);
               select('');
               setC(null);
@@ -260,7 +257,6 @@ function App() {
                   showQueue(false);
                   select(x.id);
                   show('');
-                  setNote('');
                   err('');
                 }}
               >
@@ -283,7 +279,6 @@ function App() {
               open={(caseId) => {
                 select(caseId);
                 showQueue(false);
-                setNote('');
                 err('');
               }}
             />
@@ -420,8 +415,8 @@ function App() {
                       <dd>{chosen.plan.scope}</dd>
                       <dt>试算金额</dt>
                       <dd>
-                        ¥ {curr(chosen.plan.amount_minor)} · {chosen.plan.hours}{' '}
-                        小时
+                        ¥ {formatCny(chosen.plan.amount_minor)} ·{' '}
+                        {chosen.plan.hours} 小时
                       </dd>
                       <dt>交付日期</dt>
                       <dd>{chosen.plan.delivery_date}</dd>
@@ -467,7 +462,6 @@ function App() {
                   openCase={(related) => {
                     select(related);
                     show('');
-                    setNote('');
                     err('');
                   }}
                 />
@@ -513,45 +507,40 @@ function App() {
                   下载候选补丁
                 </button>
               )}
+              {chosen.work_pack_version === CHANGE && (
+                <ChangeEvidence item={chosen} />
+              )}
               {chosen.candidate &&
                 me.role ===
                   (chosen.work_pack_version === CHANGE
                     ? 'owner'
                     : 'finance') && (
-                  <section>
-                    <h2>真人验收</h2>
-                    <details>
-                      <summary>查看候选证据和检查结果</summary>
-                      <pre>{JSON.stringify(chosen.candidate, null, 2)}</pre>
-                    </details>
-                    <label>
-                      验收意见
-                      <textarea
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
-                      />
-                    </label>
-                    <div className="controls">
-                      {['ACCEPTED', 'RETURNED'].map((out, i) => (
-                        <button
-                          className={i ? 'secondary' : ''}
-                          key={out}
-                          disabled={busy || !note.trim()}
-                          onClick={() =>
-                            run(() =>
-                              command('acceptances', {
-                                outcome: out,
-                                comment: note,
-                                evidence_bundle_digest: chosen.candidate.digest,
-                              }),
-                            )
-                          }
-                        >
-                          {i ? '退回返工' : '确认验收'}
-                        </button>
-                      ))}
-                    </div>
-                  </section>
+                  <>
+                    {chosen.work_pack_version === EXPENSE && (
+                      <details>
+                        <summary>查看候选证据和检查结果</summary>
+                        <pre>{JSON.stringify(chosen.candidate, null, 2)}</pre>
+                      </details>
+                    )}
+                    <AcceptanceForm
+                      key={chosen.case_id + '/' + chosen.candidate.digest}
+                      busy={busy}
+                      blocked={
+                        !!chosen.change_review &&
+                        (!chosen.change_review.approval_active ||
+                          chosen.change_review.problems.length > 0)
+                      }
+                      submit={(outcome, comment) =>
+                        run(() =>
+                          command('acceptances', {
+                            outcome,
+                            comment,
+                            evidence_bundle_digest: chosen.candidate.digest,
+                          }),
+                        )
+                      }
+                    />
+                  </>
                 )}
               <section>
                 <h2>办理记录</h2>
