@@ -1,0 +1,42 @@
+name: role-ai-platform-v11
+services:
+  postgres:
+    image: postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?run scripts/init.mjs}
+      APP_PASSWORD: ${DB_PASSWORD:?run scripts/init.mjs}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:${PG_PORT:-55432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d platform"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  history-init:
+    image: temporalio/temporal:1.5.1@sha256:597a5dbbcc6e7716b326dde4a51622d5ea0879eb0cf06ff8a94381361d0a987d
+    user: "0"
+    entrypoint: ["/bin/sh","-c","chown temporal /tmp/history"]
+    volumes: ["history:/tmp/history"]
+  temporal:
+    depends_on:
+      history-init:
+        condition: service_completed_successfully
+    image: temporalio/temporal:1.5.1@sha256:597a5dbbcc6e7716b326dde4a51622d5ea0879eb0cf06ff8a94381361d0a987d
+    environment:
+      NO_PROXY: "127.0.0.1,localhost,0.0.0.0"
+      no_proxy: "127.0.0.1,localhost,0.0.0.0"
+    command: ["server","start-dev","--ip","0.0.0.0","--headless","--db-filename","/tmp/history/platform.db"]
+    volumes: ["history:/tmp/history"]
+    ports: ["127.0.0.1:${TEMPORAL_PORT:-57233}:7233"]
+    healthcheck:
+      test: ["CMD","temporal","operator","cluster","health","--address","127.0.0.1:7233"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+volumes:
+  database:
+  history:
+

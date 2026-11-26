@@ -1,0 +1,44 @@
+{
+  "id": "expense_precheck@1.0.0",
+  "name": "费用报销预审",
+  "policy": "expense-pilot@1",
+  "owner": "project-owner",
+  "nodes": [
+    { "key": "goal", "name": "确认申请", "role": "owner", "needs": [] },
+    {
+      "key": "extract",
+      "name": "票据行与原件定位",
+      "role": "document",
+      "needs": ["goal"]
+    },
+    {
+      "key": "rules",
+      "name": "确定性预审",
+      "role": "finance-review",
+      "needs": ["extract"]
+    },
+    {
+      "key": "exception",
+      "name": "例外请示",
+      "role": "oa",
+      "needs": ["rules"],
+      "condition": "has_exceptions",
+      "effect": "oa.request",
+      "receipt": "lookup"
+    },
+    {
+      "key": "accept",
+      "name": "财务复核",
+      "role": "owner",
+      "needs": ["rules", "exception"]
+    },
+    {
+      "key": "handoff",
+      "name": "草稿交接",
+      "role": "finance",
+      "needs": ["accept"],
+      "effect": "finance.handoff",
+      "receipt": "lookup"
+    }
+  ]
+}

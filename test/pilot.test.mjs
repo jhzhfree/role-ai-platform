@@ -1,0 +1,430 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import pg from 'pg';
+import {
+  api,
+  approve,
+  call,
+  change,
+  ok,
+  op,
+  patch,
+  peer,
+  read,
+  requestDecision,
+  sampleChange,
+  until,
+} from '../scripts/pilot.mjs';
+import { submitPatch } from '../scripts/device.mjs';
+const create = async (b) => (await ok('/v1/cases', { body: b })).case_id;
+const changeCase = async () => create(await sampleChange());
+const node = (route, b, key) =>
+  call('/v1/leases/' + route, { token: process.env.NODE_TOKEN, body: b, key });
+async function claim(id) {
+  for (let i = 0; i < 25; i++) {
+    const r = await node('claim', { capability: 'draft.patch', case_id: id });
+    if (r.status !== 204) {
+      assert.equal(r.status, 200);
+      return r.data;
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw Error('任务未能领取');
+}
+async function task(id) {
+  await change(id, 'start', {});
+  await requestDecision(id);
+  await approve(id);
+  return until(id, (c) => c.task && !c.task.completed);
+}
+const waitStage = (id, stage) => until(id, (c) => c.stage === stage);
+async function accept(id, c) {
+  return ok('/v1/cases/' + id + '/acceptances', {
+    version: c.version,
+    token: c.work_pack_version.startsWith('expense')
+      ? process.env.FINANCE_TOKEN
+      : process.env.OWNER_TOKEN,
+    body: {
+      outcome: 'ACCEPTED',
+      comment: '验收冻结候选',
+      evidence_bundle_digest: c.candidate.digest,
+    },
+  });
+}
+function expense(lines) {
+  return {
+    work_pack_version: 'expense_precheck@1.0.0',
+    project: process.env.PROJECT_ID,
+    source_system: 'expense-desk',
+    source_id: randomUUID(),
+    plan: {
+      goal: '差旅预审',
+      applicant: '经办人',
+      source_version: 'v1',
+      lines,
+    },
+  };
+}
+function line(invoice, amount_minor = '3800', currency = 'CNY') {
+  return { invoice, amount_minor, currency, source_ref: '票据附件/第1页' };
+}
+test('HTTP 受理并发重放、源键去重、ETag 和角色权限', async () => {
+  const b = await sampleChange(),
+    key = randomUUID();
+  const batch = await Promise.all(
+    Array.from({ length: 8 }, () => call('/v1/cases', { body: b, key })),
+  );
+  assert.ok(batch.every((r) => r.status === 202));
+  const id = batch[0].data.case_id;
+  assert.equal(new Set(batch.map((r) => r.data.case_id)).size, 1);
+  assert.equal(
+    (await call('/v1/cases', { body: { ...b, source_id: 'other' }, key }))
+      .status,
+    409,
+  );
+  assert.equal(await create(b), id);
+  const path = '/v1/cases/' + id;
+  assert.equal(
+    (await call(path, { token: process.env.OTHER_PROJECT_TOKEN })).status,
+    404,
+  );
+  assert.equal(
+    (await call(path, { token: process.env.NODE_TOKEN })).status,
+    403,
+  );
+  assert.equal((await call(path + '/start', { body: {} })).status, 428);
+  assert.equal(
+    (await call(path + '/start', { body: {}, version: 0 })).status,
+    412,
+  );
+  const k = randomUUID();
+  const r = await call(path + '/start', { body: {}, version: 1, key: k });
+  assert.equal(r.status, 202);
+  assert.deepEqual(
+    (await call(path + '/start', { body: {}, version: 1, key: k })).data,
+    r.data,
+  );
+  assert.equal(
+    (await read(id)).history.filter((h) => h.kind === 'CaseCreated').length,
+    1,
+  );
+});
+test('运行账号的 RLS 屏蔽其他租户的案件', async () => {
+  const id = await changeCase(),
+    db = new pg.Client({
+      host: '127.0.0.1',
+      port: +process.env.PG_PORT,
+      database: 'platform',
+      user: 'platform_api',
+      password: process.env.DB_PASSWORD,
+    });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query("SELECT set_config('app.tenant_id',$1,true)", [
+      randomUUID(),
+    ]);
+    assert.equal(
+      (await db.query('SELECT id FROM cases WHERE id=$1', [id])).rowCount,
+      0,
+    );
+    await assert.rejects(
+      db.query('INSERT INTO artifacts VALUES($1,$2,$3,$4,1,$5)', [
+        process.env.TENANT_ID,
+        id,
+        randomUUID(),
+        'x',
+        Buffer.from('x'),
+      ]),
+      (e) => e.code === '42501',
+    );
+  } finally {
+    await db.query('ROLLBACK');
+    await db.end();
+  }
+});
+test('回调验签、事件重复与同键异载荷', async () => {
+  const path = '/v1/connectors/oa/events',
+    ts = String(Math.floor(Date.now() / 1000));
+  const b = {
+    event_id: randomUUID(),
+    instance: 'unmapped-test-' + randomUUID(),
+  };
+  const signed = (body) => ({
+    'x-timestamp': ts,
+    'x-signature': createHmac('sha256', process.env.CALLBACK_KEY)
+      .update(ts + '.' + JSON.stringify(body))
+      .digest('hex'),
+  });
+  assert.equal((await call(path, { body: b })).status, 401);
+  assert.equal((await call(path, { body: b, headers: signed(b) })).status, 202);
+  assert.equal((await call(path, { body: b, headers: signed(b) })).status, 202);
+  const other = { ...b, instance: 'another' };
+  assert.equal(
+    (await call(path, { body: other, headers: signed(other) })).status,
+    409,
+  );
+});
+test('旧 OA 结论保留，新方案等待新批准', async () => {
+  const id = await changeCase();
+  await change(id, 'start', {});
+  await requestDecision(id);
+  const old = await until(id, (c) => c.approvals[0]?.instance);
+  await change(id, 'plans', {
+    reason: '扩大范围',
+    plan: { ...old.plan, hours: 4 },
+  });
+  await op('decisions', {
+    instance: old.approvals[0].instance,
+    status: 'APPROVED',
+    approver: 'reviewer',
+  });
+  await requestDecision(id);
+  const c = await until(id, (c) => c.approvals[1]?.instance);
+  assert.equal(c.stage, 'AWAITING_DECISION');
+  assert.equal(c.approvals[0].status, 'SUPERSEDED');
+  assert.notEqual(c.approvals[0].digest, c.approvals[1].digest);
+  assert.equal(c.actions.filter((a) => a.kind === 'project.create').length, 0);
+});
+test('项目已落单但响应丢失时对账；退回后重做 CI；证据关联同一提交和回填单', async () => {
+  const id = await changeCase();
+  await op('lose-next-response', { kind: 'project.create' });
+  await task(id);
+  let c = await read(id);
+  assert.ok(c.history.some((h) => h.kind === 'ActionUnknown'));
+  assert.equal(
+    c.actions.filter(
+      (a) => a.kind === 'project.create' && a.status === 'CONFIRMED',
+    ).length,
+    1,
+  );
+  await submitPatch(patch, id);
+  c = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  const first = c.candidate.digest;
+  assert.equal(
+    (
+      await call('/v1/cases/' + id + '/acceptances', {
+        version: c.version,
+        body: {
+          outcome: 'ACCEPTED',
+          comment: 'wrong',
+          evidence_bundle_digest: 'wrong',
+        },
+      })
+    ).status,
+    409,
+  );
+  await change(id, 'acceptances', {
+    outcome: 'RETURNED',
+    comment: '更新交付文案',
+    evidence_bundle_digest: first,
+  });
+  await until(id, (c) => c.task && !c.task.completed);
+  await submitPatch(patch.replace('approved change', 'revised change'), id);
+  c = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  assert.notEqual(c.candidate.digest, first);
+  assert.equal(c.draft.commit, c.ci.commit);
+  const artifact = '/v1/cases/' + id + '/artifacts/' + c.artifact.id;
+  assert.equal(
+    (await call(artifact, { token: process.env.OTHER_PROJECT_TOKEN })).status,
+    404,
+  );
+  assert.equal(
+    createHash('sha256')
+      .update((await call(artifact)).data)
+      .digest('hex'),
+    c.artifact.sha256,
+  );
+  await accept(id, c);
+  const done = await waitStage(id, 'ACCEPTED'),
+    final = await ok('/v1/cases/' + id + '/evidence');
+  assert.equal(final.digest, done.finalDigest);
+  assert.equal(final.candidate.digest, done.acceptance.digest);
+  assert.equal(final.receipt.target, done.projectReceipt.external_id);
+  assert.equal(
+    final.candidate.bundle.approval.instance,
+    done.approvals[0].instance,
+  );
+});
+test('方案改版隔离旧租约，并在已存在项目包上更正', async () => {
+  const id = await changeCase();
+  const c = await task(id);
+  const claimed = await claim(id);
+  await change(id, 'plans', {
+    plan: { ...c.plan, scope: '修订范围' },
+    reason: '范围变更',
+  });
+  assert.equal(
+    (
+      await node(claimed.task_id + '/complete', {
+        generation: claimed.generation,
+        token: claimed.token,
+        plan_revision: 1,
+      })
+    ).status,
+    409,
+  );
+  await requestDecision(id);
+  await approve(id);
+  const n = await until(id, (c) => c.plan_revision === 2 && c.task);
+  assert.equal(n.actions.filter((a) => a.kind === 'project.create').length, 1);
+  assert.equal(n.projectReceipt.kind, 'project.amend');
+  assert.equal(n.projectReceipt.object_id, c.projectReceipt.external_id);
+  await change(id, 'revocations', { reason: '委托撤销' });
+  assert.equal(
+    (await node('claim', { capability: 'draft.patch', case_id: id })).status,
+    204,
+  );
+});
+test('节点完成校验摘要和代次，失败独立 CI 留下结果并重派', async () => {
+  const id = await changeCase();
+  await task(id);
+  const l = await claim(id);
+  const content = patch.replace('+approved change', '+initial'),
+    sha = createHash('sha256').update(content).digest('hex');
+  const input = {
+    generation: l.generation,
+    token: l.token,
+    plan_revision: l.plan_revision,
+    base_commit: l.base_commit,
+    content,
+    sha256: sha,
+  };
+  assert.equal(
+    (
+      await node(l.task_id + '/complete', {
+        ...input,
+        generation: l.generation + 1,
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await node(l.task_id + '/complete', { ...input, sha256: 'wrong' })).status,
+    409,
+  );
+  const bad = patch.replace('+approved change', '+  '); // No visible message. Git can reject whitespace or CI can reject the content.
+  const r = await node(l.task_id + '/complete', {
+    ...input,
+    content: bad,
+    sha256: createHash('sha256').update(bad).digest('hex'),
+  });
+  assert.equal(r.status, 200);
+  const after = await until(id, (c) => c.task && c.task.id !== l.task_id);
+  assert.equal(after.stage, 'IMPLEMENTING');
+  assert.equal(after.candidate, null);
+  await submitPatch(
+    patch
+      .replace('+approved change', '+first\n+second')
+      .replace('@@ -1 +1 @@', '@@ -1 +1,2 @@'),
+    id,
+  );
+  const good = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  assert.equal(good.ci.status, 'PASSED');
+});
+test('费用预审完成、跨案件重复候选、例外 OA 与财务交接', async () => {
+  const invoice = 'INV-' + randomUUID();
+  const id = await create(expense([line(invoice)]));
+  await change(id, 'start', {});
+  let c = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  assert.equal(c.review.totals_minor.CNY, '3800');
+  assert.deepEqual(c.review.exceptions, []);
+  await accept(id, c);
+  const done = await waitStage(id, 'ACCEPTED');
+  assert.equal(done.finalReceipt.kind, 'finance.handoff');
+  const id2 = await create(expense([line(invoice), line('', '100', 'USD')]));
+  await change(id2, 'start', {});
+  c = await until(id2, (c) => c.review);
+  assert.equal(c.stage, 'ANALYZING');
+  assert.deepEqual(c.review.totals_minor, { CNY: '3800', USD: '100' });
+  assert.ok(
+    c.review.exceptions.some((r) => r.rule === 'previous_case_candidate'),
+  );
+  assert.ok(c.review.exceptions.some((r) => r.rule === 'missing_invoice'));
+  await requestDecision(id2);
+  await approve(id2);
+  c = await waitStage(id2, 'AWAITING_ACCEPTANCE');
+  await accept(id2, c);
+  await waitStage(id2, 'ACCEPTED');
+});
+
+test('双岗草稿引用同版方案，预留与结算可追溯，工作包锁入 OA 快照', async () => {
+  const id = await changeCase();
+  await change(id, 'start', {});
+  await change(id, 'analyses', {});
+  const c = await until(id, (c) => c.analysis?.drafts?.qa_designer);
+  assert.equal(c.usage.length, 2);
+  assert.ok(
+    c.usage.every(
+      (u) =>
+        u.status === 'SETTLED' &&
+        u.model === 'local-rules@1' &&
+        u.actual_minor === '0',
+    ),
+  );
+  assert.equal(
+    c.analysis.drafts.architect.evidence_refs[0],
+    c.analysis.drafts.qa_designer.evidence_refs[0],
+  );
+  await requestDecision(id);
+  const d = (await read(id)).approvals[0];
+  assert.equal(d.snapshot.work_pack_manifest.digest, c.pack_version.digest);
+  assert.deepEqual(d.snapshot.role_drafts, c.analysis.drafts);
+});
+test('财务角色隔离、委托取消与终态', async () => {
+  const id = await changeCase();
+  assert.equal(
+    (await call('/v1/cases/' + id, { token: process.env.FINANCE_TOKEN }))
+      .status,
+    404,
+  );
+  const fin = await create(expense([line(randomUUID())]));
+  await change(fin, 'start', {});
+  const c = await waitStage(fin, 'AWAITING_ACCEPTANCE');
+  assert.equal(
+    (
+      await call('/v1/cases/' + fin + '/acceptances', {
+        version: c.version,
+        body: {
+          comment: '签收',
+          outcome: 'ACCEPTED',
+          evidence_bundle_digest: c.candidate.digest,
+        },
+      })
+    ).status,
+    403,
+  );
+  await change(id, 'cancellations', { reason: '撤回测试案件' });
+  assert.equal((await read(id)).stage, 'CANCELED');
+  assert.equal(
+    (
+      await call('/v1/cases/' + id + '/start', {
+        version: (await read(id)).version,
+        body: {},
+      })
+    ).status,
+    409,
+  );
+});
+test('独立 CI 检测实际提交不合格，重派后才能验收', async () => {
+  const b = await sampleChange();
+  b.plan.checks.push('message.single-line');
+  const id = await create(b),
+    before = await task(id);
+  const two = patch
+    .replace('@@ -1 +1 @@', '@@ -1 +1,2 @@')
+    .replace('+approved change', '+first\n+second');
+  await submitPatch(two, id);
+  const c = await until(id, (c) => c.task && c.task.id !== before.task.id);
+  assert.ok(
+    c.history.some(
+      (h) =>
+        h.kind === 'IndependentCIObserved' &&
+        h.detail.result.status === 'FAILED',
+    ),
+  );
+  assert.equal(c.candidate, null);
+  await submitPatch(patch, id);
+  await waitStage(id, 'AWAITING_ACCEPTANCE');
+});

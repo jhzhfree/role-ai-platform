@@ -1,0 +1,38 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+mkdirSync('.local', { recursive: true, mode: 0o700 });
+if (!existsSync('.env')) {
+  const names = [
+    'DB_ADMIN_PASSWORD',
+    'DB_PASSWORD',
+    'OWNER_TOKEN',
+    'FINANCE_TOKEN',
+    'NODE_TOKEN',
+    'CONNECTOR_TOKEN',
+    'SIM_ADMIN_TOKEN',
+    'CALLBACK_KEY',
+    'OTHER_PROJECT_TOKEN',
+    'PEER_READ_TOKEN',
+    'PEER_WRITE_TOKEN',
+    'ARTIFACT_TOKEN',
+  ];
+  const secrets = names.map((k) => k + '=' + randomBytes(32).toString('hex'));
+  const ports = {
+    PORT: 4391,
+    SIM_PORT: 4392,
+    PG_PORT: 55432,
+    TEMPORAL_PORT: 57233,
+  };
+  for (const [name, value] of Object.entries(ports)) {
+    const port = Number(process.env[name] ?? value);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error(name);
+    secrets.push(name + '=' + port);
+  }
+  writeFileSync(
+    '.env',
+    [...secrets, 'TENANT_ID=' + randomUUID(), 'PROJECT_ID=pilot-alpha'].join(
+      '\n',
+    ) + '\n',
+    { flag: 'wx', mode: 0o600 },
+  );
+}

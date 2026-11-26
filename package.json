@@ -1,0 +1,33 @@
+{
+  "name": "role-ai-platform",
+  "version": "1.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "tsc && tsc -p tsconfig.web.json && esbuild web/app.tsx --bundle --minify --outdir=public --entry-names=app && cp web/index.html public/",
+    "start": "node --env-file=.env dist/server.js",
+    "worker": "node --env-file=.env dist/worker.js",
+    "simulator": "node --env-file=.env dist/simulator.js",
+    "test": "node --env-file=.env --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@temporalio/client": "1.27.0",
+    "@temporalio/worker": "1.27.0",
+    "@temporalio/workflow": "1.27.0",
+    "canonicalize": "5.1.0",
+    "jose": "^6.2.18",
+    "pg": "8.23.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.27.0",
+    "typescript": "~5.9.3"
+  }
+}

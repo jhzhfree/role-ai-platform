@@ -1,0 +1,661 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './style.css';
+type Obj = Record<string, any>;
+const CHANGE = 'software_change@1.0.0',
+  EXPENSE = 'expense_precheck@1.0.0';
+const phases: Record<string, string> = {
+  RECEIVED: '已受理',
+  ANALYZING: '分析与预审',
+  AWAITING_DECISION: '等待 OA 审批',
+  IMPLEMENTING: '执行中',
+  AWAITING_ACCEPTANCE: '待真人验收',
+  FINALIZING: '等待回执',
+  ACCEPTED: '已办结',
+  CANCELED: '已取消',
+  NEEDS_REVISION: '待修订',
+};
+const names: Record<string, string> = {
+  [CHANGE]: '需求变更评估与验收',
+  [EXPENSE]: '费用报销预审',
+};
+const actions: Record<string, string> = {
+  'oa.request': '发起 OA 请示',
+  'project.create': '创建项目包',
+  'project.amend': '修订项目包',
+  'git.draft': '提交草稿 PR',
+  'project.attach': '回填验收证据',
+  'finance.handoff': '财务草稿交接',
+};
+const tasks: Record<string, string> = {
+  RECEIVED: '由项目负责人确认目标和来源。',
+  ANALYZING: '核对方案条款或预审例外后，提交 OA 请示。',
+  AWAITING_DECISION: '由 OA 审批人办理，平台将回查正式结论。',
+  IMPLEMENTING: '由连接器及执行节点处理草稿，等待独立 CI 核验。',
+  AWAITING_ACCEPTANCE: '核对当前候选证据，填写验收或退回意见。',
+  FINALIZING: '等待外部系统确认交付回执。',
+  ACCEPTED: '可下载本次办理的最终证据包。',
+  NEEDS_REVISION: '根据退回意见修订后重新提交。',
+};
+const stage = (s: string) => phases[s] ?? s;
+let token = '';
+async function request(path: string, init: RequestInit = {}) {
+  const r = await fetch(path, {
+    ...init,
+    headers: { authorization: 'Bearer ' + token, ...init.headers },
+  });
+  if (!r.ok) {
+    const v = await r.json().catch(() => ({}));
+    throw Error(
+      r.status === 412
+        ? '案件已有新进展，请按最新版本重试。'
+        : (v.code ?? String(r.status)),
+    );
+  }
+  return r;
+}
+async function get(path: string) {
+  return (await request(path)).json();
+}
+async function post(path: string, body: Obj, version?: number) {
+  return (
+    await request(path, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'idempotency-key': crypto.randomUUID(),
+        ...(version === undefined ? {} : { 'if-match': '"' + version + '"' }),
+      },
+      body: JSON.stringify(body),
+    })
+  ).json();
+}
+async function download(path: string, name: string) {
+  const url = URL.createObjectURL(await (await request(path)).blob()),
+    a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const curr = (v: string) => {
+  const n = BigInt(v);
+  return (
+    (n / 100n).toLocaleString('zh-CN') + '.' + String(n % 100n).padStart(2, '0')
+  );
+};
+function App() {
+  const [me, setMe] = useState<Obj | null>(null),
+    [list, setList] = useState<Obj[]>([]),
+    [id, select] = useState(''),
+    [c, setC] = useState<Obj | null>(null);
+  const [editVersion, setEditVersion] = useState(0);
+  const [error, err] = useState(''),
+    [busy, work] = useState(false),
+    [form, show] = useState(''),
+    [note, setNote] = useState(''),
+    [filter, setFilter] = useState('');
+  async function refresh() {
+    const l = await get('/v1/cases');
+    setList(l);
+    if (id) setC(await get('/v1/cases/' + id));
+  }
+  useEffect(() => {
+    if (!me) return;
+    let live = true;
+    const update = async () => {
+      try {
+        const l = await get('/v1/cases');
+        const detail = id ? await get('/v1/cases/' + id) : null;
+        if (live) {
+          setList(l);
+          setC(detail);
+        }
+      } catch (e) {
+        if (live) err(String(e));
+      }
+    };
+    void update();
+    const i = setInterval(update, 3000);
+    return () => {
+      live = false;
+      clearInterval(i);
+    };
+  }, [id, me]);
+  async function run(fn: () => Promise<void>) {
+    work(true);
+    err('');
+    try {
+      await fn();
+    } catch (e) {
+      err(e instanceof Error ? e.message : String(e));
+    } finally {
+      work(false);
+    }
+  }
+  async function command(op: string, b: Obj) {
+    if (!c) return;
+    await post('/v1/cases/' + c.case_id + '/' + op, b, c.version);
+    setNote('');
+    await refresh();
+  }
+  if (!me)
+    return (
+      <div className="login">
+        <div className="emblem">岗</div>
+        <h1>项目办理台</h1>
+        <p>使用项目工作区签发的员工令牌登录。</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            void run(async () => {
+              token = String(f.get('token'));
+              const who = await get('/v1/me');
+              if (!['owner', 'finance'].includes(who.role))
+                throw Error('请使用员工身份登录');
+              setMe(who);
+            });
+          }}
+        >
+          <label>
+            员工令牌
+            <input
+              name="token"
+              type="password"
+              autoComplete="off"
+              required
+              autoFocus
+            />
+          </label>
+          <button disabled={busy}>进入工作台</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  const chosen = c?.case_id === id ? c : null;
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <span className="mark">岗</span> 岗位 AI <i>/</i> 项目办理台
+        </div>
+        <div>
+          {me.project}{' '}
+          <button
+            className="quiet"
+            onClick={() => {
+              token = '';
+              setMe(null);
+              select('');
+              setC(null);
+              show('');
+              err('');
+            }}
+          >
+            退出
+          </button>
+        </div>
+      </header>
+      <div className="layout">
+        <aside>
+          <div className="sectionTitle">
+            <h2>案件</h2>
+            {me.role === 'owner' && (
+              <button
+                onClick={() => {
+                  show('create');
+                  select('');
+                  err('');
+                }}
+              >
+                新建
+              </button>
+            )}
+          </div>
+          <label className="search">
+            搜索案件
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="目标或源单号"
+            />
+          </label>
+          {list
+            .filter((x) => (x.goal + x.source_id).includes(filter))
+            .map((x) => (
+              <button
+                key={x.id}
+                className={'item ' + (x.id === id ? 'selected' : '')}
+                onClick={() => {
+                  select(x.id);
+                  show('');
+                  setNote('');
+                  err('');
+                }}
+              >
+                <small>{x.source_id}</small>
+                <strong>{x.goal}</strong>
+                <span>{stage(x.stage)}</span>
+              </button>
+            ))}
+          {!list.length && <p>尚无案件</p>}
+        </aside>
+        <article>
+          {error && (
+            <p role="alert" className="alert">
+              {error}
+            </p>
+          )}
+          {form ? (
+            <PlanForm
+              key={form + id}
+              c={form === 'revise' ? chosen : null}
+              project={me.project}
+              busy={busy}
+              close={() => show('')}
+              save={async (b) => {
+                await run(async () => {
+                  const r =
+                    form === 'revise'
+                      ? await post('/v1/cases/' + id + '/plans', b, editVersion)
+                      : await post('/v1/cases', b);
+                  select(r.case_id);
+                  setC(await get('/v1/cases/' + r.case_id));
+                  show('');
+                  await refresh();
+                });
+              }}
+            />
+          ) : chosen ? (
+            <>
+              <div className="kicker">
+                {names[chosen.work_pack_version]} · {chosen.source_id}
+              </div>
+              <h1>{chosen.plan.goal}</h1>
+              <div className="ribbon">
+                <strong>{stage(chosen.stage)}</strong>
+                <span>
+                  方案 v{chosen.plan_revision} · 记录 v{chosen.version}
+                </span>
+              </div>
+              <p className="next">{chosen.hold || tasks[chosen.stage]}</p>
+              <div className="controls">
+                {me.role === 'owner' && chosen.stage === 'RECEIVED' && (
+                  <button
+                    disabled={busy}
+                    onClick={() => run(() => command('start', {}))}
+                  >
+                    确认目标并开始
+                  </button>
+                )}
+                {chosen.active &&
+                  chosen.stage === 'ANALYZING' &&
+                  chosen.work_pack_version === CHANGE &&
+                  !chosen.analysis && (
+                    <button
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => run(() => command('analyses', {}))}
+                    >
+                      生成架构与测试岗草稿
+                    </button>
+                  )}
+                {me.role === 'owner' &&
+                  chosen.active &&
+                  !chosen.hold &&
+                  (!chosen.analysis || chosen.analysis.drafts.qa_designer) &&
+                  chosen.stage === 'ANALYZING' &&
+                  (chosen.work_pack_version === CHANGE ||
+                    chosen.review?.exceptions?.length > 0) && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        run(() =>
+                          command('decisions', {
+                            valid_until: new Date(
+                              Date.now() + 7 * 86400000,
+                            ).toISOString(),
+                          }),
+                        )
+                      }
+                    >
+                      冻结方案并请示 OA（7 天）
+                    </button>
+                  )}
+                {me.role === 'owner' &&
+                  chosen.active &&
+                  !['ACCEPTED', 'FINALIZING'].includes(chosen.stage) && (
+                    <button
+                      className="secondary"
+                      onClick={() => {
+                        setEditVersion(chosen.version);
+                        show('revise');
+                      }}
+                    >
+                      修订方案
+                    </button>
+                  )}
+                {chosen.stage === 'ACCEPTED' && (
+                  <button
+                    onClick={() =>
+                      run(() =>
+                        download(
+                          '/v1/cases/' + id + '/evidence',
+                          '验收证据.json',
+                        ),
+                      )
+                    }
+                  >
+                    下载最终证据包
+                  </button>
+                )}
+              </div>
+              <section>
+                <h2>方案与来源</h2>
+                <dl>
+                  <dt>源单版本</dt>
+                  <dd>
+                    {chosen.source_system} / {chosen.source_id} /{' '}
+                    {chosen.plan.source_version}
+                  </dd>
+                  {chosen.work_pack_version === CHANGE ? (
+                    <>
+                      <dt>交付范围</dt>
+                      <dd>{chosen.plan.scope}</dd>
+                      <dt>试算金额</dt>
+                      <dd>
+                        ¥ {curr(chosen.plan.amount_minor)} · {chosen.plan.hours}{' '}
+                        小时
+                      </dd>
+                      <dt>交付日期</dt>
+                      <dd>{chosen.plan.delivery_date}</dd>
+                      <dt>验收检查</dt>
+                      <dd>{chosen.plan.checks.join('、')}</dd>
+                    </>
+                  ) : (
+                    <>
+                      <dt>申请人</dt>
+                      <dd>{chosen.plan.applicant}</dd>
+                      <dt>票据行</dt>
+                      <dd>{chosen.plan.lines.length}</dd>
+                    </>
+                  )}
+                </dl>
+              </section>
+              {chosen.analysis && (
+                <section>
+                  <h2>岗位草稿与计量</h2>
+                  <p>
+                    {chosen.analysis.blocked ||
+                      (!chosen.analysis.drafts.qa_designer
+                        ? '岗位处理中'
+                        : '待负责人核对')}
+                  </p>
+                  {Object.entries(chosen.analysis.drafts).map(([role, d]) => (
+                    <details key={role}>
+                      <summary>
+                        {role === 'architect' ? '架构岗' : '测试岗'} ·{' '}
+                        {(d as Obj).model}
+                      </summary>
+                      <pre>{JSON.stringify(d, null, 2)}</pre>
+                    </details>
+                  ))}
+                  <pre>{JSON.stringify(chosen.usage, null, 2)}</pre>
+                </section>
+              )}
+              {chosen.review && (
+                <section>
+                  <h2>财务预审</h2>
+                  <pre>{JSON.stringify(chosen.review, null, 2)}</pre>
+                </section>
+              )}
+              {chosen.approvals.length > 0 && (
+                <section>
+                  <h2>审批记录</h2>
+                  {chosen.approvals.map((d: Obj) => (
+                    <details key={d.id}>
+                      <summary>
+                        方案 v{d.revision} · {d.status} ·{' '}
+                        {d.instance || '请示投递中'}
+                      </summary>
+                      <pre>{JSON.stringify(d, null, 2)}</pre>
+                    </details>
+                  ))}
+                </section>
+              )}
+              {chosen.actions.length > 0 && (
+                <section>
+                  <h2>外部动作与回执</h2>
+                  {chosen.actions.map((a: Obj) => (
+                    <div className="log" key={a.id}>
+                      <strong>{actions[a.kind]}</strong>
+                      <span>{a.status}</span>
+                      <code>{a.receipt?.external_id ?? '待回执'}</code>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {chosen.artifact && (
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    run(() =>
+                      download(
+                        '/v1/cases/' + id + '/artifacts/' + chosen.artifact.id,
+                        'change.patch',
+                      ),
+                    )
+                  }
+                >
+                  下载候选补丁
+                </button>
+              )}
+              {chosen.candidate &&
+                me.role ===
+                  (chosen.work_pack_version === CHANGE
+                    ? 'owner'
+                    : 'finance') && (
+                  <section>
+                    <h2>真人验收</h2>
+                    <details>
+                      <summary>查看候选证据和检查结果</summary>
+                      <pre>{JSON.stringify(chosen.candidate, null, 2)}</pre>
+                    </details>
+                    <label>
+                      验收意见
+                      <textarea
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                      />
+                    </label>
+                    <div className="controls">
+                      {['ACCEPTED', 'RETURNED'].map((out, i) => (
+                        <button
+                          className={i ? 'secondary' : ''}
+                          key={out}
+                          disabled={busy || !note.trim()}
+                          onClick={() =>
+                            run(() =>
+                              command('acceptances', {
+                                outcome: out,
+                                comment: note,
+                                evidence_bundle_digest: chosen.candidate.digest,
+                              }),
+                            )
+                          }
+                        >
+                          {i ? '退回返工' : '确认验收'}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              <section>
+                <h2>办理记录</h2>
+                {chosen.history
+                  .slice()
+                  .reverse()
+                  .map((h: Obj) => (
+                    <details key={h.version}>
+                      <summary>
+                        <time>
+                          {new Date(h.occurred_at).toLocaleString('zh-CN')}
+                        </time>
+                        　{h.kind} · {h.actor}
+                      </summary>
+                      <pre>{JSON.stringify(h.detail, null, 2)}</pre>
+                    </details>
+                  ))}
+              </section>
+            </>
+          ) : (
+            <div className="empty">
+              <h1>项目办理台</h1>
+              <p>从左侧选择案件，或新建需求变更、费用预审案件。</p>
+            </div>
+          )}
+        </article>
+      </div>
+    </>
+  );
+}
+function PlanForm({
+  c,
+  project,
+  busy,
+  close,
+  save,
+}: {
+  c: Obj | null;
+  project: string;
+  busy: boolean;
+  close: () => void;
+  save: (v: Obj) => Promise<void>;
+}) {
+  const [pack, setPack] = useState(c?.work_pack_version ?? CHANGE),
+    p = c?.plan ?? {};
+  const field = (label: string, key: string, def = '', type = 'text') => (
+    <label>
+      {label}
+      <input name={key} required type={type} defaultValue={p[key] ?? def} />
+    </label>
+  );
+  return (
+    <form
+      className="editor"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<
+          string,
+          string
+        >;
+        let plan: Obj = { goal: f.goal, source_version: f.source_version };
+        if (pack === CHANGE)
+          Object.assign(plan, {
+            scope: f.scope,
+            recipient: f.recipient,
+            hours: Number(f.hours),
+            rate_minor: f.rate_minor,
+            delivery_date: f.delivery_date,
+            checks: f.checks.split(',').map((s) => s.trim()),
+            repository: f.repository,
+            base_commit: f.base_commit,
+          });
+        else
+          Object.assign(plan, {
+            applicant: f.applicant,
+            lines: f.lines
+              .split('\n')
+              .filter((s) => s.trim())
+              .map((s) => {
+                const [invoice, amount_minor, currency, source_ref] = s
+                  .split('|')
+                  .map((v) => v.trim());
+                return { invoice, amount_minor, currency, source_ref };
+              }),
+          });
+        void save(
+          c
+            ? { plan, reason: f.reason }
+            : {
+                work_pack_version: pack,
+                source_system: f.system,
+                source_id: f.source,
+                project,
+                plan,
+              },
+        );
+      }}
+    >
+      <h1>{c ? '修订方案' : '新建案件'}</h1>
+      {!c && (
+        <>
+          <label>
+            工作包
+            <select value={pack} onChange={(e) => setPack(e.target.value)}>
+              {Object.entries(names).map(([k, n]) => (
+                <option value={k} key={k}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          {field('来源系统', 'system', 'service-desk')}
+          {field('源单号', 'source')}
+        </>
+      )}
+      {field('办理目标', 'goal')}
+      {field('源单版本', 'source_version', 'v1')}
+      {pack === CHANGE ? (
+        <>
+          {field('交付范围', 'scope')}
+          {field('接收方', 'recipient')}
+          {field('工时（小时）', 'hours', '8', 'number')}
+          {field('每小时费率（分）', 'rate_minor', '10000')}
+          {field('交付日期', 'delivery_date', '', 'date')}
+          {field('仓库', 'repository', 'pilot/repository')}
+          {field('基线提交 SHA', 'base_commit')}
+          <label>
+            验收检查（逗号分隔）
+            <input
+              name="checks"
+              required
+              defaultValue={
+                p.checks?.join(',') ?? 'message.present,message.changed'
+              }
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          {field('申请人', 'applicant')}
+          <label>
+            票据（每行依次为票号 | 金额分 | 币种 | 原件定位）
+            <textarea
+              name="lines"
+              required
+              defaultValue={
+                p.lines
+                  ?.map((l: Obj) =>
+                    [l.invoice, l.amount_minor, l.currency, l.source_ref].join(
+                      '|',
+                    ),
+                  )
+                  .join('\n') ?? ''
+              }
+            />
+          </label>
+        </>
+      )}
+      {c && field('修订原因', 'reason')}
+      <div className="controls">
+        <button disabled={busy}>保存{c ? '方案' : '案件'}</button>
+        <button type="button" className="secondary" onClick={close}>
+          取消
+        </button>
+      </div>
+    </form>
+  );
+}
+createRoot(document.getElementById('root')!).render(<App />);
