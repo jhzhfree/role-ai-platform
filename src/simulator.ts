@@ -28,7 +28,8 @@ db.exec(`PRAGMA journal_mode=WAL;
   CREATE TABLE IF NOT EXISTS effects(key TEXT PRIMARY KEY,digest TEXT NOT NULL,result TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS oa(instance TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ci(draft TEXT PRIMARY KEY, value TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS faults(kind TEXT PRIMARY KEY);`);
+  CREATE TABLE IF NOT EXISTS faults(kind TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS delayed_receipts(case_id TEXT,kind TEXT,effect_key TEXT, PRIMARY KEY(case_id,kind));`);
 const gitEnv = {
   ...process.env,
   GIT_AUTHOR_NAME: 'Pilot Connector',
@@ -293,6 +294,20 @@ createServer(async (req, res) => {
         ...d,
         notified: await notify(d.instance, d.version).catch(() => false),
       };
+    } else if (admin && id === 'receipt-visibility' && method === 'POST') {
+      const b = json(await bytes(req));
+      const caseId = str(b.case_id, 'CASE_ID'),
+        kind = str(b.kind, 'KIND');
+      check(typeof b.visible === 'boolean', 400, 'INVALID_VISIBILITY');
+      if (b.visible)
+        db.prepare(
+          'DELETE FROM delayed_receipts WHERE case_id=? AND kind=?',
+        ).run(caseId, kind);
+      else
+        db.prepare(
+          'INSERT OR IGNORE INTO delayed_receipts(case_id,kind) VALUES(?,?)',
+        ).run(caseId, kind);
+      result = { visible: b.visible };
     } else if (admin && id === 'lose-next-response' && method === 'POST') {
       const b = json(await bytes(req));
       db.prepare('INSERT OR IGNORE INTO faults VALUES(?)').run(
@@ -302,12 +317,28 @@ createServer(async (req, res) => {
     } else if (area === 'effects' && method === 'POST' && !id) {
       const b = json(await bytes(req));
       result = await effect(b);
-      if (db.prepare('DELETE FROM faults WHERE kind=?').run(b.kind).changes) {
+      const delayed = db
+        .prepare(
+          'UPDATE delayed_receipts SET effect_key=? WHERE case_id=? AND kind=?',
+        )
+        .run(b.key, b.case_id, b.kind).changes;
+      if (
+        delayed ||
+        db.prepare('DELETE FROM faults WHERE kind=?').run(b.kind).changes
+      ) {
         res.destroy();
         return;
       }
-    } else if (method === 'GET' && id && ['effects', 'ci', 'oa'].includes(area))
-      result = read(area as 'effects' | 'ci' | 'oa', id);
+    } else if (
+      method === 'GET' &&
+      id &&
+      ['effects', 'ci', 'oa'].includes(area)
+    ) {
+      const hidden =
+        area === 'effects' &&
+        db.prepare('SELECT 1 FROM delayed_receipts WHERE effect_key=?').get(id);
+      if (!hidden) result = read(area as 'effects' | 'ci' | 'oa', id);
+    }
     check(result, 404, 'NOT_FOUND');
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(result));

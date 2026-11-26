@@ -1,3 +1,4 @@
+import { caseReviews } from './receipt-reviews';
 import type { PoolClient } from 'pg';
 import {
   check,
@@ -382,6 +383,7 @@ export async function view(db: PoolClient, c: Row) {
       : null,
     candidate: c.stage === 'AWAITING_ACCEPTANCE' ? candidate(c) : null,
     history,
+    receipt_reviews: await caseReviews(db,c.id),
     actions,
     approvals,
   };

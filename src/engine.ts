@@ -20,6 +20,7 @@ import {
   reserveAnalysis,
   type AnalysisJob,
 } from './analysis';
+import { pendingLookup, finishLookup } from './receipt-reviews';
 import { prepare } from './commands';
 import { CHANGE, EXPENSE } from './packs';
 
@@ -37,7 +38,7 @@ type Effect = {
 };
 type Job =
   | { type: 'analysis'; run: AnalysisJob }
-  | { type: 'effect'; a: Effect; send: boolean }
+  | { type: 'effect'; a: Effect; send: boolean; request?: string }
   | { type: 'oa'; instance: string }
   | { type: 'ci'; draft: Data }
   | { type: 'review'; plan: Data; revision: number };
@@ -45,10 +46,16 @@ const worker = 'connector-worker';
 const terminal = (c: Row) => ['ACCEPTED', 'CANCELED'].includes(c.stage);
 const authLive = (c: Row) =>
   c.data.approved && Date.parse(c.data.approved.valid_until) > Date.now();
-async function hold(db: PoolClient, c: Row, reason: string) {
+async function hold(db: PoolClient, c: Row, reason: string, action?: string) {
+  if (action && c.data.hold && c.data.receiptHold?.action !== action) return;
   if (c.data.hold === reason) return;
+  if (action) c.data.receiptHold = { action, reason };
+  else delete c.data.receiptHold;
   c.data.hold = reason;
-  await event(db, c, 'AttentionRequired', worker, { reason });
+  await event(db, c, 'AttentionRequired', worker, {
+    reason,
+    ...(action ? { action } : {}),
+  });
 }
 async function next(
   db: PoolClient,
@@ -71,7 +78,12 @@ async function next(
       await db.query("UPDATE actions SET status='UNKNOWN' WHERE id=$1", [a.id]);
       await event(db, c, 'ActionUnknown', worker, { action: a.id });
     }
-    return { type: 'effect', a, send: false };
+    return {
+      type: 'effect',
+      a,
+      send: false,
+      request: await pendingLookup(db, c.id, a.id),
+    };
   }
   if (c.data.cancelRequested && !terminal(c)) {
     c.stage = 'CANCELED';
@@ -190,7 +202,8 @@ async function confirm(db: PoolClient, c: Row, a: Effect, r: Data) {
   const current = (
     await db.query('SELECT status FROM actions WHERE id=$1 FOR UPDATE', [a.id])
   ).rows[0];
-  if (current.status === 'CONFIRMED') return;
+  if (current.status === 'CONFIRMED' || current.status === 'FAILED_NO_EFFECT')
+    return current.status;
   if (
     r.key !== a.id ||
     r.digest !== a.digest ||
@@ -199,8 +212,23 @@ async function confirm(db: PoolClient, c: Row, a: Effect, r: Data) {
     typeof r.external_id !== 'string' ||
     !r.external_id
   ) {
-    await hold(db, c, '连接器回执与冻结动作不一致');
-    return;
+    await hold(db, c, '连接器回执与冻结动作不一致', a.id);
+    return 'MISMATCH';
+  }
+  if (
+    r.outcome !== 'FAILED_NO_EFFECT' &&
+    a.kind === 'git.draft' &&
+    (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(r.commit) ||
+      r.base_commit !== a.payload.base_commit ||
+      r.artifact_sha256 !== a.payload.artifact.sha256)
+  ) {
+    await hold(db, c, '草稿回执与提交基线不一致', a.id);
+    return 'MISMATCH';
+  }
+  const priorHold = c.data.receiptHold;
+  if (priorHold?.action === a.id) {
+    if (c.data.active && c.data.hold === priorHold.reason) delete c.data.hold;
+    delete c.data.receiptHold;
   }
   if (r.outcome === 'FAILED_NO_EFFECT') {
     await db.query("UPDATE actions SET status='FAILED_NO_EFFECT' WHERE id=$1", [
@@ -210,19 +238,13 @@ async function confirm(db: PoolClient, c: Row, a: Effect, r: Data) {
       if (a.kind === 'git.draft') {
         c.data.round++;
         for (const k of ['task', 'artifact', 'draft', 'ci']) delete c.data[k];
-      } else await hold(db, c, '下游已确认未受理，请修订方案');
+      } else if (c.data.active) {
+        if (c.stage === 'FINALIZING') c.stage = 'NEEDS_REVISION';
+        await hold(db, c, '下游已确认未受理，请修订方案');
+      }
     }
     await event(db, c, 'ActionRejected', worker, { action: a.id, proof: r });
-    return;
-  }
-  if (
-    a.kind === 'git.draft' &&
-    (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(r.commit) ||
-      r.base_commit !== a.payload.base_commit ||
-      r.artifact_sha256 !== a.payload.artifact.sha256)
-  ) {
-    await hold(db, c, '草稿回执与提交基线不一致');
-    return;
+    return 'FAILED_NO_EFFECT';
   }
   await db.query(
     "UPDATE actions SET status='CONFIRMED',receipt=$2,receipt_id=$3 WHERE id=$1",
@@ -250,6 +272,7 @@ async function confirm(db: PoolClient, c: Row, a: Effect, r: Data) {
     }
   }
   await event(db, c, 'ActionConfirmed', worker, { action: a.id, receipt: r });
+  return 'CONFIRMED';
 }
 async function observe(db: PoolClient, c: Row, instance: string, r: Data) {
   const d = (
@@ -401,7 +424,13 @@ export async function advance(
           })
         : await rpc('/effects/' + a.id);
     } catch (err) {
-      if (!j.send) throw err;
+      if (!j.send) {
+        if (j.request)
+          await locked((db, c) =>
+            finishLookup(db, c, a.id, 'UNAVAILABLE', j.request),
+          );
+        throw err;
+      }
       await locked(async (db, c) => {
         const u = await db.query(
           "UPDATE actions SET status='UNKNOWN' WHERE id=$1 AND status='DISPATCHING'",
@@ -412,7 +441,11 @@ export async function advance(
       });
       return { terminal: false };
     }
-    if (r) await locked((db, c) => confirm(db, c, a, r));
+    if (r || j.request)
+      await locked(async (db, c) => {
+        const result = r ? await confirm(db, c, a, r) : 'NOT_FOUND';
+        await finishLookup(db, c, a.id, result, j.request);
+      });
   } else if (j.type === 'oa') {
     const r = await rpc('/oa/' + j.instance);
     if (r) await locked((db, c) => observe(db, c, j.instance, r));

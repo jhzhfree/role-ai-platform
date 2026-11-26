@@ -428,3 +428,126 @@ test('独立 CI 检测实际提交不合格，重派后才能验收', async () =
   await submitPatch(patch, id);
   await waitStage(id, 'AWAITING_ACCEPTANCE');
 });
+
+test('回执认领、交接和只读回查：晚到单据完成原财务动作', async () => {
+  const id = await create(expense([line(randomUUID())]));
+  const fault = { case_id: id, kind: 'finance.handoff' };
+  const queue = '/v1/receipt-exceptions?q=' + id;
+  await op('receipt-visibility', { ...fault, visible: false });
+  try {
+    await change(id, 'start', {});
+    await accept(id, await waitStage(id, 'AWAITING_ACCEPTANCE'));
+    const c = await until(id, (c) => c.receipt_reviews.length > 0);
+    const action = c.receipt_reviews[0].action_id;
+    const endpoint = '/v1/cases/' + id + '/receipt-reviews';
+    const claim = {
+      action_id: action,
+      operation: 'claim',
+      note: '财务正在核对原交接号',
+    };
+    assert.equal(
+      (await call(queue, { token: process.env.FINANCE_TOKEN })).status,
+      403,
+    );
+    assert.equal(
+      (
+        await ok('/v1/receipt-exceptions?q=' + action, {
+          token: process.env.OTHER_PROJECT_TOKEN,
+        })
+      ).items.length,
+      0,
+    );
+    assert.equal(
+      (await ok('/v1/receipt-exceptions?q=' + action)).items[0].case_id,
+      id,
+    );
+    assert.equal(
+      (
+        await call(endpoint, {
+          body: claim,
+          version: c.version,
+          token: process.env.FINANCE_TOKEN,
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await call(endpoint, {
+          body: { action_id: action, operation: 'lookup' },
+          version: c.version,
+        })
+      ).status,
+      409,
+    );
+    const key = randomUUID();
+    const claimed = await ok(endpoint, {
+      body: claim,
+      version: c.version,
+      key,
+    });
+    assert.deepEqual(
+      await ok(endpoint, { body: claim, version: c.version, key }),
+      claimed,
+    );
+    assert.equal(
+      (await call(endpoint, { body: claim, version: c.version })).status,
+      412,
+    );
+    assert.equal(
+      (await call(endpoint, { body: claim, version: claimed.version })).status,
+      409,
+    );
+    await change(id, 'receipt-reviews', {
+      action_id: action,
+      operation: 'release',
+      note: '交接核对',
+    });
+    assert.equal(
+      (await ok('/v1/receipt-exceptions?q=' + action)).items[0].assignee,
+      null,
+    );
+    await change(id, 'receipt-reviews', claim);
+    await change(id, 'receipt-reviews', {
+      action_id: action,
+      operation: 'lookup',
+    });
+    const unresolved = await until(
+      id,
+      (c) => c.receipt_reviews[0]?.lookup_result === 'NOT_FOUND',
+    );
+    assert.equal(unresolved.stage, 'FINALIZING');
+    assert.equal(
+      unresolved.actions.filter((a) => a.kind === 'finance.handoff')[0].status,
+      'UNKNOWN',
+    );
+    await op('receipt-visibility', { ...fault, visible: true });
+    const done = await waitStage(id, 'ACCEPTED');
+    assert.deepEqual(done.receipt_reviews, []);
+    assert.equal(
+      (await ok('/v1/receipt-exceptions?q=' + action)).items.length,
+      0,
+    );
+    assert.equal(done.finalReceipt.key, action);
+    assert.equal(
+      done.history.filter(
+        (h) => h.kind === 'DispatchReserved' && h.detail.action === action,
+      ).length,
+      1,
+    );
+    assert.equal(
+      done.history.filter((h) => h.kind === 'ReceiptClaimed').length,
+      2,
+    );
+    assert.equal(
+      done.history.filter((h) => h.kind === 'ReceiptLookupFinished').length,
+      1,
+    );
+    assert.equal(
+      (await call(endpoint, { body: claim, version: done.version })).status,
+      409,
+    );
+  } finally {
+    await op('receipt-visibility', { ...fault, visible: true });
+  }
+});

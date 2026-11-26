@@ -34,6 +34,7 @@ import {
 } from './commands';
 import { requestAnalysis } from './analysis';
 import { advance } from './engine';
+import { handleReceipt, receiptQueue } from './receipt-reviews';
 import { packs } from './catalog';
 
 type Reply = {
@@ -48,7 +49,8 @@ function matchVersion(req: IncomingMessage, v: number) {
   check(req.headers['if-match'] === '"' + v + '"', 412, 'VERSION_MISMATCH');
 }
 async function route(req: IncomingMessage): Promise<Reply> {
-  const path = new URL(req.url!, 'http://localhost').pathname,
+  const url = new URL(req.url!, 'http://localhost');
+  const path = url.pathname,
     method = req.method!;
   if (method === 'GET' && ['/', '/app.js', '/app.css'].includes(path)) {
     const file = path === '/' ? 'index.html' : path.slice(1);
@@ -69,7 +71,7 @@ async function route(req: IncomingMessage): Promise<Reply> {
   }
   if (method === 'GET' && path === '/health') {
     await pool.query('SELECT 1');
-    return { body: { status: 'ok', version: '1.1.0' } };
+    return { body: { status: 'ok', version: require('../package.json').version } };
   }
   if (method === 'POST' && path === '/v1/connectors/oa/events') {
     const raw = await bytes(req),
@@ -124,6 +126,16 @@ async function route(req: IncomingMessage): Promise<Reply> {
   if (method === 'GET' && path === '/v1/work-packs') return { body: packs };
   if (method === 'GET' && path === '/v1/me')
     return { body: { id: a.id, role: a.role, project: a.project, packs } };
+  if (method === 'GET' && path === '/v1/receipt-exceptions') {
+    check(a.role === 'owner', 403, 'OWNER_REQUIRED');
+    return {
+      body: await tx(
+        a.tenant,
+        (db) => receiptQueue(db, a.project, url.searchParams),
+        true,
+      ),
+    };
+  }
   if (method === 'GET' && path === '/v1/cases') {
     check(a.role === 'owner' || a.role === 'finance', 403, 'EMPLOYEE_REQUIRED');
     const rows = await tx(a.tenant, (db) =>
@@ -323,6 +335,9 @@ async function route(req: IncomingMessage): Promise<Reply> {
             });
             break;
           }
+          case 'receipt-reviews':
+            await handleReceipt(db, c, a, b);
+            break;
           case 'revocations':
             await revoke(db, c, a.id, b);
             break;

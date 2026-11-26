@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import {
+  actionNames as actions,
+  ReceiptCard,
+  ReceiptQueue,
+  reviewEvents,
+  lookupResult,
+} from './receipt-reviews';
 type Obj = Record<string, any>;
 const CHANGE = 'software_change@1.0.0',
   EXPENSE = 'expense_precheck@1.0.0';
@@ -18,14 +25,6 @@ const phases: Record<string, string> = {
 const names: Record<string, string> = {
   [CHANGE]: '需求变更评估与验收',
   [EXPENSE]: '费用报销预审',
-};
-const actions: Record<string, string> = {
-  'oa.request': '发起 OA 请示',
-  'project.create': '创建项目包',
-  'project.amend': '修订项目包',
-  'git.draft': '提交草稿 PR',
-  'project.attach': '回填验收证据',
-  'finance.handoff': '财务草稿交接',
 };
 const tasks: Record<string, string> = {
   RECEIVED: '由项目负责人确认目标和来源。',
@@ -49,7 +48,16 @@ async function request(path: string, init: RequestInit = {}) {
     throw Error(
       r.status === 412
         ? '案件已有新进展，请按最新版本重试。'
-        : (v.code ?? String(r.status)),
+        : ((
+            {
+              RECEIPT_NO_LONGER_PENDING: '该动作已有新结果，请刷新案件。',
+              RECEIPT_ALREADY_CLAIMED: '这笔回执已被认领。',
+              RECEIPT_CLAIM_REQUIRED: '请先认领这笔回执。',
+              LOOKUP_ALREADY_PENDING: '连接器正在核对，请等待结果。',
+            } as Record<string, string>
+          )[v.code] ??
+            v.code ??
+            String(r.status)),
     );
   }
   return r;
@@ -89,6 +97,7 @@ function App() {
     [list, setList] = useState<Obj[]>([]),
     [id, select] = useState(''),
     [c, setC] = useState<Obj | null>(null);
+  const [queue, showQueue] = useState(false);
   const [editVersion, setEditVersion] = useState(0);
   const [error, err] = useState(''),
     [busy, work] = useState(false),
@@ -187,6 +196,10 @@ function App() {
             onClick={() => {
               token = '';
               setMe(null);
+              setList([]);
+              setFilter('');
+              setNote('');
+              showQueue(false);
               select('');
               setC(null);
               show('');
@@ -204,6 +217,7 @@ function App() {
             {me.role === 'owner' && (
               <button
                 onClick={() => {
+                  showQueue(false);
                   show('create');
                   select('');
                   err('');
@@ -213,6 +227,20 @@ function App() {
               </button>
             )}
           </div>
+          {me.role === 'owner' && (
+            <button
+              className="queueNav"
+              aria-pressed={queue}
+              onClick={() => {
+                showQueue(true);
+                show('');
+                select('');
+                err('');
+              }}
+            >
+              待核回执
+            </button>
+          )}
           <label className="search">
             搜索案件
             <input
@@ -228,6 +256,7 @@ function App() {
                 key={x.id}
                 className={'item ' + (x.id === id ? 'selected' : '')}
                 onClick={() => {
+                  showQueue(false);
                   select(x.id);
                   show('');
                   setNote('');
@@ -247,7 +276,17 @@ function App() {
               {error}
             </p>
           )}
-          {form ? (
+          {queue ? (
+            <ReceiptQueue
+              load={get}
+              open={(caseId) => {
+                select(caseId);
+                showQueue(false);
+                setNote('');
+                err('');
+              }}
+            />
+          ) : form ? (
             <PlanForm
               key={form + id}
               c={form === 'revise' ? chosen : null}
@@ -279,7 +318,22 @@ function App() {
                   方案 v{chosen.plan_revision} · 记录 v{chosen.version}
                 </span>
               </div>
-              <p className="next">{chosen.hold || tasks[chosen.stage]}</p>
+              <p className="next">
+                {chosen.hold ||
+                  (chosen.receipt_reviews?.length
+                    ? '连接器等待外部回执，原业务键可在下方核对。'
+                    : tasks[chosen.stage])}
+              </p>
+              {chosen.receipt_reviews?.map((r: any) => (
+                <ReceiptCard
+                  key={r.action_id}
+                  review={r}
+                  user={me.id}
+                  owner={me.role === 'owner'}
+                  busy={busy}
+                  submit={(b) => run(() => command('receipt-reviews', b))}
+                />
+              ))}
               <div className="controls">
                 {me.role === 'owner' && chosen.stage === 'RECEIVED' && (
                   <button
@@ -502,7 +556,11 @@ function App() {
                         <time>
                           {new Date(h.occurred_at).toLocaleString('zh-CN')}
                         </time>
-                        　{h.kind} · {h.actor}
+                        　{reviewEvents[h.kind] ?? h.kind}
+                        {h.kind === 'ReceiptLookupFinished'
+                          ? ' · ' + lookupResult(h.detail.result)
+                          : ''}{' '}
+                        · {h.actor}
                       </summary>
                       <pre>{JSON.stringify(h.detail, null, 2)}</pre>
                     </details>

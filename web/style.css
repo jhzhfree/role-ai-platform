@@ -281,3 +281,49 @@ pre {
     margin: 8vh 12px;
   }
 }
+.queueNav {
+  width: 100%;
+  text-align: left;
+  margin: 12px 0 0;
+  background: #dceae2;
+  color: #215a48;
+}
+.queueNav[aria-pressed='true'] {
+  background: #185444;
+  color: #fff;
+}
+.receiptQueue {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.receiptQueue label {
+  max-width: 650px;
+}
+.queueRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  text-align: left;
+  margin: 8px 0;
+  padding: 14px 16px;
+  background: white;
+  border: 1px solid #baccc4;
+  color: #203e36;
+}
+.queueRow span {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.queueRow small {
+  color: #526a62;
+}
+.receiptCard {
+  padding: 16px 20px;
+  background: #fff8ed;
+  border: 1px solid #dec59e;
+  border-radius: 6px;
+}
