@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { Criteria, Delivery } from './delivery';
+import { Criteria, Delivery, states } from './delivery';
 import { IntakeDetails, IntakeForm, intakeStages } from './intake';
 import { ChangeEvidence, AcceptanceForm, formatCny } from './acceptance';
 import { ExpenseReview, InvoiceEditor, invoiceInputs } from './expenses';
@@ -41,7 +41,39 @@ const tasks: Record<string, string> = {
   ACCEPTED: '已取得交付回执，案件已办结。',
   NEEDS_REVISION: '根据退回意见修订后重新提交。',
 };
-const stage = (s: string) => phases[s] ?? s;
+function productionStatus(item: Obj) {
+  if (
+    item.stage !== 'ACCEPTED' ||
+    !(item.pack === CHANGE || item.work_pack_version === CHANGE || item.intake)
+  )
+    return null;
+  return (
+    item.delivery?.status ??
+    item.delivery_progress?.status ??
+    item.delivery_status ??
+    'READY'
+  );
+}
+function stage(item: Obj) {
+  const status = productionStatus(item);
+  return status
+    ? status === 'READY'
+      ? '已签收 · 待上线'
+      : states[status]
+    : (phases[item.stage] ?? item.stage);
+}
+function nextTask(item: Obj) {
+  const status = productionStatus(item);
+  const instructions: Record<string, string> = {
+    READY: '项目已签收，发布后核对生产部署编号与制品。',
+    OBSERVING: '记录本次上线的技术指标和业务结果。',
+    INCIDENT: '跟踪事故并核对发布系统的回滚回执。',
+    ROLLED_BACK: '生产已恢复至上一版本，可核对再次发布的回执。',
+    AWAITING_CLOSURE: '观察达标，请登记移交、遗留事项和业务结果。',
+    CLOSED: '移交已完成，发起人可以补充实际使用反馈。',
+  };
+  return status ? instructions[status] : tasks[item.stage];
+}
 const embedded = /^\/api\/companies\/[^/]+\/enterprise\/$/.test(
   location.pathname,
 );
@@ -220,8 +252,8 @@ function App() {
       item={chosen}
       role={me.role}
       busy={busy}
-      stage={stage(chosen.stage)}
-      next={tasks[chosen.stage]}
+      stage={stage(chosen)}
+      next={nextTask(chosen)}
       act={(op, b) => run(() => command(op, b))}
       prepare={() => {
         setEditVersion(chosen.version);
@@ -321,7 +353,7 @@ function App() {
               >
                 <small>{x.source_id}</small>
                 <strong>{x.goal}</strong>
-                <span>{stage(x.stage)}</span>
+                <span>{stage(x)}</span>
               </button>
             ))}
           {!list.length && <p>尚无案件</p>}
@@ -399,7 +431,7 @@ function App() {
               </div>
               <h1>{chosen.plan.goal}</h1>
               <div className="ribbon">
-                <strong>{stage(chosen.stage)}</strong>
+                <strong>{stage(chosen)}</strong>
                 <span>
                   方案 v{chosen.plan_revision} · 记录 v{chosen.version}
                 </span>
@@ -408,7 +440,7 @@ function App() {
                 {chosen.hold ||
                   (chosen.receipt_reviews?.length
                     ? '连接器等待外部回执，原业务键可在下方核对。'
-                    : tasks[chosen.stage])}
+                    : nextTask(chosen))}
               </p>
               {chosen.receipt_reviews?.map((r: any) => (
                 <ReceiptCard
@@ -726,14 +758,12 @@ function PlanForm({
         let plan: Obj = { goal: f.goal, source_version: f.source_version };
         if (pack === CHANGE)
           Object.assign(plan, {
-            criteria: form
-              .getAll('criterion_id')
-              .map((id, i) => ({
-                id,
-                owner: form.getAll('criterion_owner')[i],
-                acceptance: form.getAll('criterion_acceptance')[i],
-                check: form.getAll('criterion_check')[i],
-              })),
+            criteria: form.getAll('criterion_id').map((id, i) => ({
+              id,
+              owner: form.getAll('criterion_owner')[i],
+              acceptance: form.getAll('criterion_acceptance')[i],
+              check: form.getAll('criterion_check')[i],
+            })),
             scope: f.scope,
             recipient: f.recipient,
             hours: Number(f.hours),

@@ -149,7 +149,7 @@ async function route(req: IncomingMessage): Promise<Reply> {
     );
     const rows = await tx(a.tenant, (db) =>
       db.query(
-        "SELECT id,pack,source_id,stage,revision,version,updated_at,COALESCE(data->'intake'->>'problem',data->'plan'->>'goal') AS goal FROM cases WHERE project=$1 AND ($2::text='owner' OR ($2='finance' AND pack='expense_precheck@1.0.0') OR ($2='requester' AND data->'intake'->>'requester'=$3)) ORDER BY updated_at DESC LIMIT 200",
+        "SELECT id,pack,source_id,stage,revision,version,updated_at,data->'delivery'->>'status' AS delivery_status,COALESCE(data->'intake'->>'problem',data->'plan'->>'goal') AS goal FROM cases WHERE project=$1 AND ($2::text='owner' OR ($2='finance' AND pack='expense_precheck@1.0.0') OR ($2='requester' AND data->'intake'->>'requester'=$3)) ORDER BY updated_at DESC LIMIT 200",
         [a.project, a.role, a.id],
       ),
     );
