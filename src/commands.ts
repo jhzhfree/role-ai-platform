@@ -153,6 +153,7 @@ export async function amend(db: PoolClient, c: Row, actor: string, b: Data) {
     active: true,
     plan: next,
     initialDigest,
+    ...(c.data.intake ? { intake: c.data.intake } : {}),
     pack_version,
     projectReceipt,
     round: round + 1,

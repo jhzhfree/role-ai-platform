@@ -35,6 +35,7 @@ import {
 import { requestAnalysis } from './analysis';
 import { advance } from './engine';
 import { handleReceipt, receiptQueue } from './receipt-reviews';
+import { submitIntake, intakeCommand, intakeView } from './intake';
 import { packs } from './catalog';
 
 type Reply = {
@@ -71,7 +72,9 @@ async function route(req: IncomingMessage): Promise<Reply> {
   }
   if (method === 'GET' && path === '/health') {
     await pool.query('SELECT 1');
-    return { body: { status: 'ok', version: require('../package.json').version } };
+    return {
+      body: { status: 'ok', version: require('../package.json').version },
+    };
   }
   if (method === 'POST' && path === '/v1/connectors/oa/events') {
     const raw = await bytes(req),
@@ -137,11 +140,15 @@ async function route(req: IncomingMessage): Promise<Reply> {
     };
   }
   if (method === 'GET' && path === '/v1/cases') {
-    check(a.role === 'owner' || a.role === 'finance', 403, 'EMPLOYEE_REQUIRED');
+    check(
+      ['owner', 'finance', 'requester'].includes(a.role),
+      403,
+      'EMPLOYEE_REQUIRED',
+    );
     const rows = await tx(a.tenant, (db) =>
       db.query(
-        "SELECT id,pack,source_id,stage,revision,version,updated_at,data->'plan'->>'goal' AS goal FROM cases WHERE project=$1 AND ($2::text='owner' OR pack='expense_precheck@1.0.0') ORDER BY updated_at DESC LIMIT 200",
-        [a.project, a.role],
+        "SELECT id,pack,source_id,stage,revision,version,updated_at,COALESCE(data->'intake'->>'problem',data->'plan'->>'goal') AS goal FROM cases WHERE project=$1 AND ($2::text='owner' OR ($2='finance' AND pack='expense_precheck@1.0.0') OR ($2='requester' AND data->'intake'->>'requester'=$3)) ORDER BY updated_at DESC LIMIT 200",
+        [a.project, a.role, a.id],
       ),
     );
     return { body: rows.rows };
@@ -156,6 +163,17 @@ async function route(req: IncomingMessage): Promise<Reply> {
           404,
           'CASE_NOT_FOUND',
         );
+        if (a.role === 'requester') {
+          check(
+            c.data.intake?.requester === a.id && !op,
+            404,
+            'CASE_NOT_FOUND',
+          );
+          return {
+            body: await intakeView(db, c),
+            headers: { etag: '"' + c.version + '"' },
+          };
+        }
         if (op === 'artifacts' && uid.test(sub)) {
           check(
             a.role === 'owner' || a.role === 'finance' || a.role === 'artifact',
@@ -197,7 +215,10 @@ async function route(req: IncomingMessage): Promise<Reply> {
         }
         check(!op, 404, 'NOT_FOUND');
         return {
-          body: await view(db, c),
+          body: {
+            ...(await view(db, c)),
+            ...(c.data.intake ? await intakeView(db, c) : {}),
+          },
           headers: { etag: '"' + c.version + '"' },
         };
       },
@@ -230,6 +251,36 @@ async function route(req: IncomingMessage): Promise<Reply> {
     return { status: 202, body: await getAction() };
   }
   const key = str(req.headers['idempotency-key'] ?? '', 'IDEMPOTENCY_KEY', 160);
+  const submission = path === '/v1/intakes';
+  if (
+    submission ||
+    (resource === 'cases' &&
+      uid.test(id) &&
+      parts.length === 4 &&
+      ['assessments', 'supplements', 'initiation'].includes(op))
+  ) {
+    check(
+      a.project === project &&
+        a.role === (submission || op === 'supplements' ? 'requester' : 'owner'),
+      403,
+      'ROLE_FORBIDDEN',
+    );
+    return tx(a.tenant, async (db) => {
+      const c = submission ? null : await getCase(db, id, a.project, true);
+      if (c && a.role === 'requester')
+        check(c.data.intake?.requester === a.id, 404, 'CASE_NOT_FOUND');
+      const val = await idempotent(db, a, path, key, b, async () => {
+        if (!c) return submitIntake(db, a, b);
+        matchVersion(req, c.version);
+        return intakeCommand(db, c, a, op, b);
+      });
+      return {
+        status: 202,
+        body: val,
+        headers: { etag: '"' + val.version + '"' },
+      };
+    });
+  }
   if (resource === 'leases') {
     check(a.role === 'node', 403, 'DEVICE_REQUIRED');
     return tx(tenant, async (db) => {
@@ -289,6 +340,11 @@ async function route(req: IncomingMessage): Promise<Reply> {
         );
         matchVersion(req, c.version);
         let fields: Data = {};
+        check(
+          !c.stage.startsWith('INTAKE_') || op === 'cancellations',
+          409,
+          'INTAKE_NOT_READY',
+        );
         switch (op) {
           case 'start':
             check(

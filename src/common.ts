@@ -19,7 +19,7 @@ export type Row = {
 };
 export type Actor = {
   id: string;
-  role: 'owner' | 'finance' | 'node' | 'connector' | 'artifact';
+  role: 'owner' | 'requester' | 'finance' | 'node' | 'connector' | 'artifact';
   project: string;
   tenant: string;
 };
@@ -113,6 +113,12 @@ export async function bytes(req: IncomingMessage, max = 262144) {
 }
 export async function identify(req: IncomingMessage): Promise<Actor> {
   const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+  if (
+    process.env.AUTH_MODE !== 'oidc' &&
+    process.env.REQUESTER_TOKEN &&
+    equal(token, process.env.REQUESTER_TOKEN)
+  )
+    return { id: 'pilot-requester', role: 'requester', project, tenant };
   const identities = [
     ['OWNER_TOKEN', 'project-owner', 'owner', project],
     ['FINANCE_TOKEN', 'finance-reviewer', 'finance', project],

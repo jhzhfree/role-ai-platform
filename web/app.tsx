@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { IntakeDetails, IntakeForm, intakeStages } from './intake';
 import { ChangeEvidence, AcceptanceForm, formatCny } from './acceptance';
 import { ExpenseReview, InvoiceEditor, invoiceInputs } from './expenses';
 import {
@@ -14,6 +15,7 @@ type Obj = Record<string, any>;
 const CHANGE = 'software_change@1.0.0',
   EXPENSE = 'expense_precheck@1.0.0';
 const phases: Record<string, string> = {
+  ...intakeStages,
   RECEIVED: '已受理',
   ANALYZING: '分析与预审',
   AWAITING_DECISION: '等待 OA 审批',
@@ -35,7 +37,7 @@ const tasks: Record<string, string> = {
   IMPLEMENTING: '由连接器及执行节点处理草稿，等待独立 CI 核验。',
   AWAITING_ACCEPTANCE: '核对当前候选证据，填写验收或退回意见。',
   FINALIZING: '等待外部系统确认交付回执。',
-  ACCEPTED: '可下载本次办理的最终证据包。',
+  ACCEPTED: '已取得交付回执，案件已办结。',
   NEEDS_REVISION: '根据退回意见修订后重新提交。',
 };
 const stage = (s: string) => phases[s] ?? s;
@@ -72,13 +74,18 @@ async function request(path: string, init: RequestInit = {}) {
 async function get(path: string) {
   return (await request(path)).json();
 }
-async function post(path: string, body: Obj, version?: number) {
+async function post(
+  path: string,
+  body: Obj,
+  version?: number,
+  key: string = crypto.randomUUID(),
+) {
   return (
     await request(path, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'idempotency-key': crypto.randomUUID(),
+        'idempotency-key': key,
         ...(version === undefined ? {} : { 'if-match': '"' + version + '"' }),
       },
       body: JSON.stringify(body),
@@ -98,6 +105,7 @@ function App() {
     [list, setList] = useState<Obj[]>([]),
     [id, select] = useState(''),
     [c, setC] = useState<Obj | null>(null);
+  const [intakeKey, setIntakeKey] = useState<string>(() => crypto.randomUUID());
   const [queue, showQueue] = useState(false);
   const [editVersion, setEditVersion] = useState(0);
   const [error, err] = useState(''),
@@ -160,7 +168,7 @@ function App() {
             void run(async () => {
               token = String(f.get('token'));
               const who = await get('/v1/me');
-              if (!['owner', 'finance'].includes(who.role))
+              if (!['owner', 'finance', 'requester'].includes(who.role))
                 throw Error('请使用员工身份登录');
               setMe(who);
             });
@@ -182,6 +190,21 @@ function App() {
       </div>
     );
   const chosen = c?.case_id === id ? c : null;
+  const intakeDetails = chosen?.intake && (
+    <IntakeDetails
+      key={chosen.case_id + '/' + chosen.version}
+      item={chosen}
+      role={me.role}
+      busy={busy}
+      stage={stage(chosen.stage)}
+      next={tasks[chosen.stage]}
+      act={(op, b) => run(() => command(op, b))}
+      prepare={() => {
+        setEditVersion(chosen.version);
+        show('initiation');
+      }}
+    />
+  );
   return (
     <>
       <header>
@@ -211,7 +234,18 @@ function App() {
       <div className="layout">
         <aside>
           <div className="sectionTitle">
-            <h2>案件</h2>
+            <h2>{me.role === 'requester' ? '我的需求' : '案件'}</h2>
+            {me.role === 'requester' && (
+              <button
+                onClick={() => {
+                  select('');
+                  show('intake');
+                  err('');
+                }}
+              >
+                发起需求
+              </button>
+            )}
             {me.role === 'owner' && (
               <button
                 onClick={() => {
@@ -282,19 +316,48 @@ function App() {
                 err('');
               }}
             />
+          ) : form === 'intake' ? (
+            <IntakeForm
+              busy={busy}
+              save={(b) =>
+                run(async () => {
+                  const r = await post('/v1/intakes', b, undefined, intakeKey);
+                  select(r.case_id);
+                  show('');
+                  setIntakeKey(crypto.randomUUID());
+                  setC(await get('/v1/cases/' + r.case_id));
+                })
+              }
+            />
           ) : form ? (
             <PlanForm
               key={form + id}
-              c={form === 'revise' ? chosen : null}
+              c={form === 'revise' || form === 'initiation' ? chosen : null}
+              initiation={form === 'initiation'}
               project={me.project}
               busy={busy}
               close={() => show('')}
               save={async (b) => {
                 await run(async () => {
                   const r =
-                    form === 'revise'
-                      ? await post('/v1/cases/' + id + '/plans', b, editVersion)
-                      : await post('/v1/cases', b);
+                    form === 'initiation'
+                      ? await post(
+                          '/v1/cases/' + id + '/initiation',
+                          {
+                            plan: b.plan,
+                            valid_until: new Date(
+                              Date.now() + 7 * 86400000,
+                            ).toISOString(),
+                          },
+                          editVersion,
+                        )
+                      : form === 'revise'
+                        ? await post(
+                            '/v1/cases/' + id + '/plans',
+                            b,
+                            editVersion,
+                          )
+                        : await post('/v1/cases', b);
                   select(r.case_id);
                   setC(await get('/v1/cases/' + r.case_id));
                   show('');
@@ -302,6 +365,8 @@ function App() {
                 });
               }}
             />
+          ) : chosen?.intake && (me.role === 'requester' || !chosen.plan) ? (
+            intakeDetails
           ) : chosen ? (
             <>
               <div className="kicker">
@@ -330,6 +395,12 @@ function App() {
                   submit={(b) => run(() => command('receipt-reviews', b))}
                 />
               ))}
+              {chosen.intake && (
+                <details>
+                  <summary>查看原始需求与评估</summary>
+                  {intakeDetails}
+                </details>
+              )}
               <div className="controls">
                 {me.role === 'owner' && chosen.stage === 'RECEIVED' && (
                   <button
@@ -567,7 +638,11 @@ function App() {
           ) : (
             <div className="empty">
               <h1>项目办理台</h1>
-              <p>从左侧选择案件，或新建需求变更、费用预审案件。</p>
+              <p>
+                {me.role === 'requester'
+                  ? '点击「发起需求」提交问题，或选择已有需求查看进度。'
+                  : '从左侧选择案件。'}
+              </p>
             </div>
           )}
         </article>
@@ -577,19 +652,21 @@ function App() {
 }
 function PlanForm({
   c,
+  initiation,
   project,
   busy,
   close,
   save,
 }: {
   c: Obj | null;
+  initiation?: boolean;
   project: string;
   busy: boolean;
   close: () => void;
   save: (v: Obj) => Promise<void>;
 }) {
   const [pack, setPack] = useState(c?.work_pack_version ?? CHANGE),
-    p = c?.plan ?? {};
+    p = c?.plan ?? (initiation ? { goal: c?.intake.expected } : {});
   const field = (label: string, key: string, def = '', type = 'text') => (
     <label>
       {label}
@@ -633,7 +710,7 @@ function PlanForm({
         );
       }}
     >
-      <h1>{c ? '修订方案' : '新建案件'}</h1>
+      <h1>{initiation ? '编制立项方案' : c ? '修订方案' : '新建案件'}</h1>
       {!c && (
         <>
           <label>
@@ -678,9 +755,15 @@ function PlanForm({
           <InvoiceEditor initial={p.lines} />
         </>
       )}
-      {c && field('修订原因', 'reason')}
+      {c && !initiation && field('修订原因', 'reason')}
       <div className="controls">
-        <button disabled={busy}>保存{c ? '方案' : '案件'}</button>
+        <button disabled={busy}>
+          {initiation
+            ? '冻结并提交立项审批（7 天）'
+            : c
+              ? '保存方案'
+              : '保存案件'}
+        </button>
         <button type="button" className="secondary" onClick={close}>
           取消
         </button>

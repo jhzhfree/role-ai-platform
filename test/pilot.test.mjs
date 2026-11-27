@@ -686,3 +686,167 @@ test('修订后签收对照当前项目更正动作，并保留最初项目包�
   );
   assert.equal(done.acceptedBundle.digest, c.candidate.digest);
 });
+
+const requester = process.env.REQUESTER_TOKEN;
+const owner = process.env.OWNER_TOKEN;
+const intakeBody = {
+  problem: '报销重复提交',
+  impact: '财务复核',
+  expected: '提交前提醒',
+};
+const submit = (key = randomUUID()) =>
+  ok('/v1/intakes', { token: requester, body: intakeBody, key });
+const applicant = (id) => ok('/v1/cases/' + id, { token: requester });
+
+test('员工补充、负责人评估及版本化立项交接沿用同案和正式 OA', async () => {
+  const key = randomUUID();
+  const [r, retry] = await Promise.all([submit(key), submit(key)]);
+  assert.equal(retry.case_id, r.case_id);
+  const id = r.case_id,
+    path = '/v1/cases/' + id;
+  assert.equal(
+    (await call(path + '/plans', { version: r.version, body: {} })).status,
+    409,
+  );
+  assert.equal(
+    (
+      await call(path + '/assessments', {
+        token: requester,
+        version: r.version,
+        body: {},
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await call(path + '/evidence', { token: requester })).status,
+    404,
+  );
+  assert.equal(
+    (await call(path, { token: process.env.OTHER_PROJECT_TOKEN })).status,
+    404,
+  );
+  await change(id, 'assessments', { outcome: 'DEFER', note: '等待业务样例' });
+  const deferred = await read(id);
+  const opinions = await Promise.all(
+    ['需要一笔样例', '需要一个复现步骤'].map((note) =>
+      call(path + '/assessments', {
+        version: deferred.version,
+        body: { outcome: 'SUPPLEMENT', note },
+      }),
+    ),
+  );
+  assert.deepEqual(opinions.map((v) => v.status).sort(), [202, 412]);
+  const c = await applicant(id);
+  assert.equal(c.stage, 'INTAKE_SUPPLEMENT');
+  assert.equal(c.actions, undefined);
+  const reply = { note: '同一项目票号出现两次。' };
+  await ok(path + '/supplements', {
+    token: requester,
+    body: reply,
+    version: c.version,
+  });
+  await change(id, 'assessments', {
+    outcome: 'RECOMMEND',
+    note: '保留例外并立项',
+  });
+  const proposed = await read(id);
+  const request = {
+    plan: (await sampleChange()).plan,
+    valid_until: new Date(Date.now() + 86400000).toISOString(),
+  };
+  const invalid = await call(path + '/initiation', {
+    body: { ...request, valid_until: 'invalid' },
+    version: proposed.version,
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal((await read(id)).stage, 'INTAKE_PLANNING');
+  const handoffKey = randomUUID();
+  await ok(path + '/initiation', {
+    body: request,
+    version: proposed.version,
+    key: handoffKey,
+  });
+  await ok(path + '/initiation', {
+    body: request,
+    version: proposed.version,
+    key: handoffKey,
+  });
+  const pending = await read(id);
+  assert.equal(pending.approvals.length, 1);
+  assert.equal(
+    pending.actions.filter((a) => a.kind === 'project.create').length,
+    0,
+  );
+  assert.equal(
+    pending.approvals[0].snapshot.intake.problem,
+    intakeBody.problem,
+  );
+  assert.ok(
+    pending.approvals[0].snapshot.intake.assessment_record.some(
+      (r) => r.detail.note === reply.note,
+    ),
+  );
+  await approve(id);
+  await until(id, (v) => v.projectReceipt);
+  const linked = await applicant(id);
+  assert.ok(linked.project_package);
+  await change(id, 'plans', {
+    reason: '调整工时',
+    plan: { ...request.plan, hours: 3 },
+  });
+  assert.equal((await applicant(id)).intake.requester, linked.intake.requester);
+});
+
+test('拒绝原因可追溯，发起人只能查看自己的需求', async () => {
+  const other = await ok('/v1/cases', { body: await sampleChange() });
+  const { case_id: id } = await submit();
+  await change(id, 'assessments', { outcome: 'REJECT', note: '已有相同功能' });
+  // A second employee in the same tenant and project must remain invisible.
+  const { tx, tenant, project, pool } = await import('../dist/common.js');
+  const { submitIntake } = await import('../dist/intake.js');
+  const another = await tx(tenant, (db) =>
+    submitIntake(
+      db,
+      { tenant, project, role: 'requester', id: 'second-applicant' },
+      intakeBody,
+    ),
+  );
+  assert.equal(
+    (await call('/v1/cases/' + another.case_id, { token: requester })).status,
+    404,
+  );
+  assert.equal(
+    (
+      await call('/v1/cases/' + another.case_id + '/supplements', {
+        token: requester,
+        body: { note: '补充' },
+        version: another.version,
+      })
+    ).status,
+    404,
+  );
+  await pool.end();
+  const own = await applicant(id);
+  assert.equal(own.stage, 'CANCELED');
+  assert.equal(own.updates.at(-1).detail.note, '已有相同功能');
+  const list = await ok('/v1/cases', { token: requester });
+  assert.ok(list.some((c) => c.id === id));
+  assert.ok(
+    !list.some((c) => c.id === other.case_id || c.id === another.case_id),
+  );
+  assert.equal(
+    (await call('/v1/cases/' + other.case_id, { token: requester })).status,
+    404,
+  );
+  assert.equal(
+    (
+      await call('/v1/cases/' + id + '/assessments', {
+        token: owner,
+        version: own.version,
+        body: { outcome: 'RECOMMEND', note: '再次办理' },
+      })
+    ).status,
+    409,
+  );
+});

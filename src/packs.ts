@@ -126,6 +126,7 @@ export function snapshot(c: Row, expires: string) {
       version: p.source_version,
     },
     plan: p,
+    ...(c.data.intake ? { intake: c.data.intake } : {}),
     role_drafts: c.data.analysis?.drafts ?? {},
     plan_digest: digest('plan', p),
     review: c.data.review ?? null,

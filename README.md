@@ -14,6 +14,7 @@ bash scripts/dev.sh
 解压源码包后，从解压得到的 `role-ai-platform` 目录执行同一脚本。默认工作台地址为 `http://127.0.0.1:4391`。启动脚本保持在前台。另开终端，在同一目录执行下面命令查看**员工登录令牌**，粘贴到工作台即可。财务复核登录使用 `FINANCE_TOKEN`。浏览器在内存中保存本次令牌，刷新需要重新登录。
 
 ```bash
+node --env-file=.env -p 'process.env.REQUESTER_TOKEN'
 node --env-file=.env -p 'process.env.OWNER_TOKEN'
 node --env-file=.env -p 'process.env.FINANCE_TOKEN'
 ```
@@ -34,6 +35,14 @@ node --env-file=.env scripts/demo.mjs
 node --env-file=.env scripts/demo.mjs approve <case_id>
 node --env-file=.env scripts/device.mjs <patch-file>
 ```
+
+## 员工需求评估与立项（V1.1.4）
+
+员工用 `REQUESTER_TOKEN` 登录，在「我的需求」中提交问题、影响和期望结果。系统生成需求编号。项目负责人使用 `OWNER_TOKEN` 打开同一单，登记评估意见和结论。要求补充时员工在原单作答，暂缓后负责人可以重新评估，拒绝后保留理由并结束办理。
+
+建议立项后点击「编制立项方案」，补齐范围、报价依据、交付日、仓库基线和检查项，再提交 OA。冻结快照包含原始需求、补充与评估历史；OA 批准且项目包回执确认后，发起人在原编号下能看见项目包。已有项目负责人和财务入口继续可用。启用 OIDC 时可将员工主体映射为 `requester`。本地旧环境运行 `node scripts/init.mjs` 后重启服务即可补齐试点令牌。
+
+接口包括 `POST /v1/intakes` 和 `POST /v1/cases/{id}/{assessments|supplements|initiation}`。提交复用幂等键，单据命令同时携带当前 ETag。员工主体只能读取本人需求的业务进展，负责人在所属项目内办理评估。后续功能优先级、现场依赖和验收样例见[产品扩展分析](PRODUCT-ROADMAP.md)。
 
 ## 需求变更验收（V1.1.3）
 
@@ -83,7 +92,7 @@ node --env-file=.env scripts/device.mjs <patch-file>
 
 | 能力 | 本地实现与替换点 |
 |---|---|
-| 身份与边界 | 默认回环 HTTP 加本地人员/服务/设备令牌。员工 OIDC 入口支持已签发 access token。配置 `AUTH_MODE=oidc`、`OIDC_ISSUER`、`OIDC_AUDIENCE`、HTTPS `OIDC_JWKS_URL` 和 `OIDC_SUBJECT_ROLES`（JSON，sub 映射 owner 或 finance）。客户登录跳转、TLS、节点证书和实际目录映射随部署接入。 |
+| 身份与边界 | 默认回环 HTTP 加本地人员/服务/设备令牌。员工 OIDC 入口支持已签发 access token。配置 `AUTH_MODE=oidc`、`OIDC_ISSUER`、`OIDC_AUDIENCE`、HTTPS `OIDC_JWKS_URL` 和 `OIDC_SUBJECT_ROLES`（JSON，sub 映射 requester、owner 或 finance）。客户登录跳转、TLS、节点证书和实际目录映射随部署接入。 |
 | OA、项目、财务、Git/CI | 本地使用独立进程和 SQLite 回执库，Git 草稿产生真实提交，固定检查在模拟 CI 内运行。在 `CONNECTOR_BASE_URL` 指定内网适配器基址，通过 `POST /effects` 发出冻结动作，通过 `GET /effects/{key}`、`GET /oa/{instance}` 和 `GET /ci/{draft_id}` 回查。对端读写、平台编排和工件读取各使用独立凭据。对接前须核对客户的幂等窗口、撤回、签名、回填与 Git/CI 保护规则。 |
 | 模型与计量 | 默认双岗使用 `local-rules@1` 生成有来源的复核草稿，零模型费用。需要客户模型时配置批准的 `MODEL_BASE_URL`（含 OpenAI 兼容 API 的 `/v1`）、`MODEL_ID`、`MODEL_PROJECT`、`MODEL_PRICE_VERSION`、`MODEL_INPUT_PRICE_MINOR_PER_MILLION`、`MODEL_OUTPUT_PRICE_MINOR_PER_MILLION`，按需提供 `MODEL_API_KEY`。三个限额由 `MODEL_TENANT_LIMIT_MINOR`、`MODEL_CASE_LIMIT_MINOR`、`MODEL_ROLE_LIMIT_MINOR` 设置。按 UTC 月、人民币分计量，未知调用继续占用预留，输出经引用与结构校验后作为草稿。 |
 | 资料与存储 | 试点的小补丁保存在受 RLS 保护的 PostgreSQL `bytea`。票据输入为结构化行和原件定位。生产对象存储、原始扫描件 OCR 与保留策略、权限目录同步、集中监控和灾备演练仍需实施。 |
@@ -95,6 +104,7 @@ node --env-file=.env scripts/device.mjs <patch-file>
 ```bash
 npm run build
 npm test
+python3 test/ui_intake.py
 python3 test/ui_change_acceptance.py
 python3 test/ui_smoke.py
 ```

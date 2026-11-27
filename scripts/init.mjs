@@ -1,11 +1,18 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  appendFileSync,
+} from 'node:fs';
 mkdirSync('.local', { recursive: true, mode: 0o700 });
 if (!existsSync('.env')) {
   const names = [
     'DB_ADMIN_PASSWORD',
     'DB_PASSWORD',
     'OWNER_TOKEN',
+    'REQUESTER_TOKEN',
     'FINANCE_TOKEN',
     'NODE_TOKEN',
     'CONNECTOR_TOKEN',
@@ -34,5 +41,12 @@ if (!existsSync('.env')) {
       '\n',
     ) + '\n',
     { flag: 'wx', mode: 0o600 },
+  );
+}
+
+if (!/^REQUESTER_TOKEN=.+$/m.test(readFileSync('.env', 'utf8'))) {
+  appendFileSync(
+    '.env',
+    '\nREQUESTER_TOKEN=' + randomBytes(32).toString('hex') + '\n',
   );
 }

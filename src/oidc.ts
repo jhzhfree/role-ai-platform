@@ -21,6 +21,10 @@ export async function employee(bearer: string): Promise<Actor> {
   }
   const map = JSON.parse(env('OIDC_SUBJECT_ROLES'));
   const role = Object.hasOwn(map, subject) ? map[subject] : null;
-  check(role === 'owner' || role === 'finance', 403, 'PROJECT_FORBIDDEN');
+  check(
+    role === 'owner' || role === 'finance' || role === 'requester',
+    403,
+    'PROJECT_FORBIDDEN',
+  );
   return { id: 'oidc/' + subject, role, project, tenant };
 }
