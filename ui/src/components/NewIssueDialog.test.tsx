@@ -2427,6 +2427,32 @@ describe("NewIssueDialog", () => {
     act(() => root.unmount());
   });
 
+  it("submits an enterprise assessment through the ordinary issue create path", async () => {
+    const { root } = renderDialog(container);
+    await flush();
+    const entry = Array.from(container.querySelectorAll("summary")).find(item => item.textContent === "录入待评估需求")!;
+    act(() => entry.click());
+    await vi.waitFor(() => expect(container.querySelector('form[aria-label="需求评估"]')).not.toBeNull());
+    const form = container.querySelector<HTMLFormElement>('form[aria-label="需求评估"]')!;
+    expect(form).toBeTruthy();
+    const fields = { subject: "重复报销提醒", problem: "同一票据重复录入", impact: "财务复核", expected: "提交前提示" };
+    for (const [name, value] of Object.entries(fields)) {
+      (form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement).value = value;
+    }
+    act(() => form.requestSubmit());
+    expect(mockIssuesApi.create).not.toHaveBeenCalled();
+    expect(container.querySelector('form[aria-label="需求评估"]')).toBeNull();
+    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Create task"]')!;
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    await act(async () => send.click());
+    await vi.waitFor(() => expect(mockIssuesApi.create).toHaveBeenCalledWith("company-1", expect.objectContaining({
+      title: fields.subject,
+      status: "backlog",
+      description: "## 业务问题\n同一票据重复录入\n\n## 影响范围\n财务复核\n\n## 期望结果与验收依据\n提交前提示",
+    })));
+    act(() => root.unmount());
+  });
+
   it("still submits the default priority when the priority UI is hidden (PAP-411)", async () => {
     dialogState.newIssueDefaults = {
       title: "Priority default persists",

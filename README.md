@@ -1,3 +1,11 @@
+# 企业岗位 AI 平台 · Paperclip 产品分支
+
+本分支直接基于 [Paperclip v2026.1117.0](https://github.com/paperclipai/paperclip/commit/c0f132898d2a2677312d8c72096187b27a3d9a38) 开发，上游源码遵循 [MIT 许可证](LICENSE)。
+
+在公司的 **New task** 空白窗口展开 **录入待评估需求**，填写业务问题、影响范围和验收依据。点击 **填入任务草稿** 后可检查内容、选择项目及评估负责人，再用 Paperclip 原有的创建操作提交。草稿初始状态为 backlog；分派时请核对最终状态，Paperclip 可在分派时将任务转入 todo 并唤醒岗位。创建成功后以普通 Issue 编号跟踪。正式立项仍需另行办理 OA 审批。
+
+本地开发使用 Node.js 24.11+，在仓库根目录执行 `corepack pnpm install --frozen-lockfile` 和 `corepack pnpm dev`。[上游开发说明](doc/DEVELOPING.md)
+
 <p align="center">
   <img src="doc/assets/banner.jpg" alt="Paperclip is the app people use to manage AI agents for work." width="720" />
 </p>

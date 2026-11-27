@@ -37,6 +37,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Paperclip, FileText, Flag, PauseCircle, ListTree, X, ShieldAlert, Folder, ChevronDown, Lock } from "lucide-react";
 import type { MentionOption } from "./MarkdownEditor";
+import { RequirementIntake } from "./RequirementIntake";
 import { TaskChatComposer } from "./task-chat/TaskChatComposer";
 import { ComposerWorktreePicker } from "./task-chat/ComposerWorktreePicker";
 import { TaskChatPresentationProvider } from "./task-chat/presentation-mode";
@@ -1413,6 +1414,17 @@ function AccountNewIssueDialog({ ignoreDefaults }: { ignoreDefaults: boolean }) 
           ref={dialogBodyRef}
           className="min-h-0 overflow-y-auto overscroll-contain"
         >
+          {newIssueOpen && effectiveCompanyId && !isSubIssueMode && !title && !description &&
+            !createIssue.isPending && !durableCreate.pending && (
+              <RequirementIntake
+                key={JSON.stringify([effectiveCompanyId, draftOwner, newIssueDefaults])}
+                onApply={(subject, brief) => {
+                  setIssueText(subject, brief);
+                  setStatus("backlog");
+                  queueDraftSave({ title: subject, description: brief });
+                }}
+              />
+            )}
           {filesStorageError ? <p className="mb-2 text-sm text-destructive" role="alert">{filesStorageError}</p> : null}
           <TaskChatPresentationProvider mode={streamlinedUiEnabled || coordinatorEnabled ? "streamlined" : "production"}>
             <TaskChatComposer
