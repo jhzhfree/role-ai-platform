@@ -7913,6 +7913,12 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-52 p-1" align="end">
+                {issue.projectId && currentUserId && issue.createdByUserId === currentUserId && (
+                  <button className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent/50"
+                    onClick={() => { setMoreOpen(false); navigate(`/enterprise?issue=${issue.id}`); }}>
+                    发起企业需求评估
+                  </button>
+                )}
                 {taskChatShellEnabled && !historyExpanded ? (
                   <button
                     className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent/50"

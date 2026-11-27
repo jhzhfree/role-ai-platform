@@ -141,6 +141,14 @@ const ProductionCompanySkills = lazy(() => import("./pages/CompanySkills.product
 const ProductionCompanyActivity = lazy(() => import("./pages/audit/CompanyActivity.production").then((module) => ({ default: module.CompanyActivity })));
 const ProductionOrgChart = lazy(() => import("./pages/OrgChart.production").then((module) => ({ default: module.OrgChart })));
 
+function EnterprisePage() {
+  const { search } = useLocation();
+  const issue = new URLSearchParams(search).get("issue") ?? "";
+  const query = /^[a-f0-9-]{36}$/.test(issue) ? "?issue=" + issue : "";
+  const { selectedCompanyId } = useCompany();
+  return selectedCompanyId ? <iframe key={selectedCompanyId} className="h-full min-h-screen w-full border-0" title="企业业务办理台" src={`/api/companies/${encodeURIComponent(selectedCompanyId)}/enterprise/${query}`} /> : null;
+}
+
 function ProductionSurface({ children }: { children: ReactNode }) {
   return <Suspense fallback={<PaperclipLoading />}>{children}</Suspense>;
 }
@@ -307,6 +315,7 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
       <Route element={<IsolatedWorkspacesRouteGate />}>
         <Route path="workspaces" element={<Workspaces />} />
       </Route>
+      <Route path="enterprise" element={<EnterprisePage />} />
       <Route path="issues" element={<Issues />} />
       <Route path="tasks" element={<Navigate to="/issues" replace />} />
       <Route path="search" element={<Search />} />

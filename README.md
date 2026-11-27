@@ -2,7 +2,9 @@
 
 本分支直接基于 [Paperclip v2026.1117.0](https://github.com/paperclipai/paperclip/commit/c0f132898d2a2677312d8c72096187b27a3d9a38) 开发，上游源码遵循 [MIT 许可证](LICENSE)。
 
-在公司的 **New task** 空白窗口展开 **录入待评估需求**，填写业务问题、影响范围和验收依据。点击 **填入任务草稿** 后可检查内容、选择项目及评估负责人，再用 Paperclip 原有的创建操作提交。草稿初始状态为 backlog；分派时请核对最终状态，Paperclip 可在分派时将任务转入 todo 并唤醒岗位。创建成功后以普通 Issue 编号跟踪。正式立项仍需另行办理 OA 审批。
+在公司的 **New task** 空白窗口展开 **录入待评估需求**，填写业务问题、影响范围和验收依据。点击 **填入任务草稿** 后可检查内容、选择项目及评估负责人，再用 Paperclip 原有的创建操作提交。草稿初始状态为 backlog；分派时请核对最终状态，Paperclip 可在分派时将任务转入 todo 并唤醒岗位。创建成功后以普通 Issue 编号跟踪。员工可从本人任务的更多菜单进入「发起企业需求评估」，关联任务并保存提交时的源单快照。公司侧栏的「企业业务办理」负责评估、OA 立项、Jira 项目包、GitLab 草稿与独立测试、真人签收、上线观察和结项，也提供费用预审。
+
+首次运行可在 `enterprise/` 下执行 `bash scripts/dev.sh` 启动本地模拟系统。接入原生工作台需配置公司、项目、岗位与签名密钥。[安装和办理](enterprise/README.md) · [客户系统接口与运维手册](enterprise/IMPLEMENTATION.md) · [验证记录](enterprise/VERIFICATION.md)
 
 本地开发使用 Node.js 24.11+，在仓库根目录执行 `corepack pnpm install --frozen-lockfile` 和 `corepack pnpm dev`。[上游开发说明](doc/DEVELOPING.md)
 

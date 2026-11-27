@@ -1,0 +1,86 @@
+# 企业工作台安装与客户系统接入
+
+## 安装与身份
+
+本分支从 Paperclip v2026.1117.0 派生，业务层迁入本仓库 V1.1.4 的流程、数据模型、Temporal Worker、费用规则和回归用例。Paperclip 管公司、项目、Issue 和岗位运行。企业库是需求、授权、回执和交付状态的写入方。Temporal 负责轮询与恢复。实验性 Cases 可以独立使用，本工作台的外部写入只由企业 Worker 经动作账本发送。
+
+本地联调在 `enterprise/` 执行 `bash scripts/dev.sh`。Node 24、Python 3、Git、Docker Compose v2 为运行依赖。默认 API 和模拟对端分别监听回环地址的 4691、4692 端口，PostgreSQL 和 Temporal 分别使用 55436、57237。首次启动前可通过同名端口环境变量覆盖。Paperclip 本身按仓库根目录开发说明启动。持久部署应使用受管 PostgreSQL、持久 Temporal、TLS、备份和企业身份，随附 Compose 使用 Temporal 开发服务器。
+
+| 配置位置 | 配置 |
+|---|---|
+| Paperclip 服务进程 | `ENTERPRISE_URL=http://127.0.0.1:4691`、`ENTERPRISE_COMPANY_ID` 和 `ENTERPRISE_PROJECT_ID` 填 Paperclip 的公司和项目 UUID。令 `ENTERPRISE_USER_ROLES` 为以实际用户 ID 为键的 JSON 对象，例如 `{"employee-id":"requester","lead-id":"owner","reviewer-id":"finance"}` |
+| 企业服务 `.env` | 运行 `node scripts/init.mjs` 生成本地配置。新现场设置 `AUTH_MODE=paperclip`、同一个 `ENTERPRISE_COMPANY_ID`，并将 `PROJECT_ID` 设为上述项目 UUID；保留本安装独立的 `TENANT_ID` |
+| 两个服务 | 从凭据管理系统配置相同的随机 `ENTERPRISE_BRIDGE_KEY`，至少 32 字符。Paperclip 使用认证模式及真实员工会话。角色配置与项目访问权同时生效，应用每次请求重新检查 |
+| 客户系统 | 设置 `ENTERPRISE_PEER=integrations`，Worker 从本地通用网关收发。已有规范化网关可配置 `ENTERPRISE_PEER=external` 和 `CONNECTOR_BASE_URL`。默认 `simulator` 使用独立的合成数据 |
+| 机器身份 | 读取外部结果用 `PEER_READ_TOKEN`，发送动作用 `PEER_WRITE_TOKEN`。补丁下载用 `ARTIFACT_TOKEN`，执行节点用 `NODE_TOKEN`。对端仅开放必要路径。费用票据使用受权限保护的原件定位 |
+
+每个企业库和 Worker 实例服务一个公司项目。跨项目安装使用独立数据库、Temporal 服务或隔离部署及独立凭据。此版的负责人和财务角色均由管理员配置。员工从本人任务的更多菜单或公司侧栏提交，负责人在侧栏办理。项目负责人在方案中填写条目编号、负责人、验收条件及检查名，条目随 OA 快照进入 Jira。员工能查看本单项目号、发布进度和结项结果，并可在结项后追加实际使用反馈。
+
+## 自研 OA 和费用草稿
+
+以下路径是平台提供的通用契约。将 `OA_URL` 指向兼容此契约的 OA API 前缀，`OA_TOKEN` 通过 Bearer 头标识调用身份。应用级令牌代表集成服务，最终批准人来自 OA 查询结果。需要员工委托令牌的现场可在 OA 适配层完成身份映射。
+
+| HTTP 操作 | 内容与返回 |
+|---|---|
+| `POST /approvals` 或 `POST /finance-drafts` | 头部 `Idempotency-Key` 与请求体的 `key` 相同。请求含 `case_id, key, kind, target, digest, payload`。原子保存原键与摘要，返回 `{key,digest,external_id}`。审批的 `payload.digest` 为冻结批准快照摘要，与外层动作摘要用途不同 |
+| `GET /approvals/by-key/{key}`、`GET /finance-drafts/by-key/{key}` | 按原键返回同一动作回执。未找到返回 404。结果未知时平台保留原动作并回查 |
+| `GET /approvals/{instance}` | 返回 `{instance,digest,status,version,approver}`。这里的 digest 对应批准快照。状态可为 PENDING、APPROVED、REJECTED、REVOKED。终局与撤销结论须有可追溯的审批人和递增版本 |
+| OA 通知平台 | 若需降低轮询延迟，调用 `POST /v1/connectors/oa/events`。正文含 `instance,event_id`，头部 `x-timestamp` 是 Unix 秒，`x-signature` 是以 `CALLBACK_KEY` 对“时间戳、一个点、原始正文”计算的 HMAC-SHA256 十六进制值。平台随后回查实例 |
+
+财务角色签收后只产生费用草稿交接回执。OA 撤回由 OA 自身执行。已受理写入保留回执并核对；后续动作依据当前授权决定是否可发。
+
+## Jira
+
+设置 `JIRA_URL,JIRA_PROJECT_KEY,JIRA_ISSUE_TYPE,JIRA_TOKEN,JIRA_API_VERSION`。Cloud 使用版本 3、`JIRA_EMAIL` 和 API token 的 Basic 身份，Data Center 使用版本 2 与 Bearer PAT。服务账号需能浏览指定项目、创建和编辑 Issue、更新标签及写评论。现场必填自定义字段、特殊工作流和子任务指派需要结合 Jira 的字段配置映射。
+
+立项创建项目包 Issue，描述包含批准方案与条目。更正修改同一 Issue，签收证据作为评论写入。每次写入在同一个 Jira 请求中加上动作键和摘要标签。响应丢失后分别用 JQL 或 Issue 标签回查，不重复新增项目单。平台保存每次动作的回执及稳定的项目单号。
+
+## GitLab 草稿、测试和发布
+
+设置 `GITLAB_URL,GITLAB_TOKEN,GITLAB_REPOSITORY,GITLAB_CONTROL_PROJECT,GITLAB_CONTROL_TAG,GITLAB_CONTROL_SHA,GITLAB_DRAFT_JOB,GITLAB_TEST_JOB,GITLAB_RELEASE_JOB,GITLAB_PRODUCTION_ENV`。仓库用完整路径，例如 `delivery/orders`。控制项目可用数字 ID 或完整路径。控制标签必须受保护，配置 SHA 是控制标签对应的完整提交。部署认证服务账号只需查发布、job 和制品；控制项目账号须能在指定受保护标签发起 pipeline。通用网关当前以一个服务账号访问这两个项目，可通过外置网关分离凭据。
+
+1. 在控制项目放置本仓库的控制脚本和 CI 定义，将定义设为项目 CI 配置，并在该版本打受保护标签。使用装有 Git 和 Node 24 的可信 Runner。示例 job 名为 `enterprise-draft`、`enterprise-test`。配置保护变量 `ENTERPRISE_TARGET_REPO,TARGET_BRANCH,ENTERPRISE_ARTIFACT_URL`。`TARGET_TOKEN` 分环境设置，草稿岗可推送草稿分支及创建 MR，独立测试岗只读。只向草稿岗提供 `ARTIFACT_TOKEN`。仅授权服务账号/发布管理员能运行控制流水线、修改保护变量和标签。[示例 CI 定义](gitlab/control.gitlab-ci.yml) · [控制脚本](gitlab/control.mjs)
+2. 网关用 API v4 创建带原动作的控制流水线，核对标签、SHA 和来源。草稿 job 下载批准的补丁，校验摘要，基于批准提交创建 `enterprise/{key}` 分支及 Draft MR。网关通过 GitLab MR API 核对源分支、基线及头提交，并从独立 job 取得 `enterprise-ci.json`。示例检查 `message.txt` 的存在、单行及变化，输出 `release.tar` 与制品 SHA-256。实际项目应在独立作业提供批准的测试集合及构建制品。漏项、重名、错误提交和失败结果都会阻止签收。
+3. GitLab Environments 记录真实生产发布。配置指定发布 job 及生产环境，发布流水线须对实际部署的制品取摘要，并保存 `enterprise-release.json`。示例字段见下方。网关以 GitLab 部署 API 的成功状态、环境、job、提交和完成时间为准。平台办理人输入部署编号后核单。回滚由发布负责人通过原发布系统执行并取得新的部署编号。
+
+```json
+{
+  "case_id": "<业务单 UUID>",
+  "project": "<Paperclip 项目 UUID>",
+  "operation": "deploy",
+  "commit": "<部署提交>",
+  "release_artifact_sha256": "<部署制品 SHA-256>",
+  "previous_commit": "<被替换版本>",
+  "previous_artifact_sha256": "<被替换制品 SHA-256>"
+}
+```
+
+回滚时使用 `operation=rollback` 并带字符串 `rollback_of` 指向原部署编号。恢复的提交和制品必须同时对应原部署的上一版本。观察表登记含时区的起止时间、技术与业务指标、阈值和证据位置。异常要关联事故。达标后记录接手人、遗留事项和给发起人的结论。原签收证据和含发布历史的交付记录可分别下载。早期已签收单可继续下载原证据，缺少受信 CI 制品摘要的旧单无法通过新增发布准入。
+
+控制流水线原回执丢失时，网关按已存 pipeline ID 或在最近 100 次相同 ref 的 API 流水线中按原动作回查。现场应设置足够的制品保留期。若已超出检索范围、写入中断或制品过期，动作留在待核队列，由运维核实，系统不会据此重发。部署操作者和受保护 job 的授权必须由 GitLab 管理。
+
+## 升级、轮换、备份与恢复
+
+从 `enterprise/` 执行以下命令，使用同一个 Compose 项目名与 `.env`。整机演练中先停止该安装的办理进程、Worker 和对端，再停止 Temporal，PostgreSQL 保持运行。运维凭据与备份应由授权管理员保管。
+
+```bash
+docker compose stop temporal
+bash scripts/operations.sh backup /secure/backups/enterprise-before-upgrade
+bash scripts/operations.sh upgrade
+docker compose up -d --wait temporal
+npm ci --no-audit --no-fund
+npm run build
+node scripts/services.mjs
+```
+
+升级入口支持 V1.1.4 业务库，按事务内原子写入记录 M5 版本并支持重复执行。安装含企业业务库、Temporal 历史、本地对端及网关动作日志。备份目录必须全新，内含 SHA-256 清单。密钥、Paperclip 主库及真实 OA/Jira/GitLab 的备份由各自管理域保管。整站恢复时应在业务静止窗口一并备份 Paperclip 主库和其附件存储，保持原公司、项目和用户 ID。
+
+恢复时在新安装目录准备同版本代码、原租户/项目标识与凭据，使用全新 Compose 项目名、数据卷及空的本地对端目录。
+```bash
+export COMPOSE_PROJECT_NAME=paperclip-enterprise-recovery
+bash scripts/operations.sh restore /secure/backups/enterprise-before-upgrade
+bash scripts/operations.sh report
+```
+恢复到隔离网络并先核对账本，再切换对端、启动 Worker。对账包含签收数、生产结项数、按动作的回执状态、模型预留和实际计量。对同一个备份二次覆盖既有部署会被拒绝。
+
+应用凭据轮换可在维护窗口执行 `node scripts/rotate.mjs NODE_TOKEN`，再将新值通过凭据管理系统同步到执行节点并重新启动双方。轮换桥接密钥也需要同步 Paperclip 服务。数据库用户密码须同时在 Postgres 改密并更新部署配置。自研 OA、Jira、GitLab 的令牌按各自系统的签发/吊销机制轮换。

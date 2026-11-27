@@ -1,0 +1,26 @@
+# Use this as the control project's CI configuration file. Provide a trusted Node 24 + Git runner.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"'
+    - when: never
+stages: [draft, test]
+enterprise-draft:
+  stage: draft
+  environment:
+    name: enterprise-draft
+    action: access
+  script:
+    - node enterprise/gitlab/control.mjs draft
+  artifacts:
+    paths: [enterprise-draft.json]
+enterprise-test:
+  stage: test
+  environment:
+    name: enterprise-test
+    action: access
+  needs: [enterprise-draft]
+  script:
+    - node enterprise/gitlab/control.mjs test
+  artifacts:
+    when: always
+    paths: [enterprise-ci.json, release.tar]

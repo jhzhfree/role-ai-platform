@@ -30,6 +30,7 @@ import { PinnedNavigationList, type PinnedNavigationItem } from "./PinnedNavigat
 
 const moreDestinations = [
   { label: "Search", to: "/search", icon: Search },
+  { label: "企业业务办理", to: "/enterprise", icon: LayoutDashboard },
   { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
   { label: "Projects", to: "/projects", icon: FolderOpen },
   { label: "Routines", to: "/routines", icon: Repeat },

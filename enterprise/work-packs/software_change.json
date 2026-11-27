@@ -1,0 +1,72 @@
+{
+  "id": "software_change@1.0.0",
+  "name": "需求变更评估与验收",
+  "policy": "change-pilot@1",
+  "owner": "project-owner",
+  "nodes": [
+    { "key": "goal", "name": "确认目标", "role": "owner", "needs": [] },
+    {
+      "key": "solution",
+      "name": "影响分析",
+      "role": "architect",
+      "needs": ["goal"]
+    },
+    {
+      "key": "criteria",
+      "name": "验收条款",
+      "role": "qa_designer",
+      "needs": ["goal"]
+    },
+    {
+      "key": "quote",
+      "name": "工时试算",
+      "role": "commercial",
+      "needs": ["solution", "criteria"]
+    },
+    {
+      "key": "approval",
+      "name": "OA 审批",
+      "role": "oa",
+      "needs": ["quote"],
+      "effect": "oa.request",
+      "receipt": "lookup"
+    },
+    {
+      "key": "package",
+      "name": "项目建包或更正",
+      "role": "project",
+      "needs": ["approval"],
+      "effect": "project.create",
+      "receipt": "lookup"
+    },
+    {
+      "key": "patch",
+      "name": "开发草稿",
+      "role": "node",
+      "needs": ["package"]
+    },
+    {
+      "key": "draft",
+      "name": "草稿 PR",
+      "role": "git",
+      "needs": ["patch"],
+      "effect": "git.draft",
+      "receipt": "lookup"
+    },
+    {
+      "key": "ci",
+      "name": "独立 CI",
+      "role": "ci",
+      "needs": ["draft", "criteria"]
+    },
+    { "key": "accept", "name": "真人验收", "role": "owner", "needs": ["ci"] },
+    {
+      "key": "attach",
+      "name": "证据回填",
+      "role": "project",
+      "needs": ["accept"],
+      "effect": "project.attach",
+      "receipt": "lookup"
+    }
+  ]
+}

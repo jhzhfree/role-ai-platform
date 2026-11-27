@@ -1,3 +1,4 @@
+import { enterpriseWorkbench } from "./enterprise-workbench.js";
 import { listStalledDependencies } from "../services/recovery/blocker-stall-wakeups.js";
 import { confirmMcpAttachmentCleanup, recordMcpAttachmentCleanup, type McpAttachmentCleanup } from "../services/public-mcp/upload-cleanup.js";
 import { notifyDeferredExecutionWork } from "../services/deferred-execution-notifications.js";
@@ -20755,5 +20756,17 @@ export function issueRoutes(
     res.json({ ok: true });
   });
 
+  router.use(enterpriseWorkbench({
+    project: async (req, id, companyId) => {
+      const project = await projectsSvc.getById(id);
+      return !!project && project.companyId === companyId && await canActorReadProject(req, project);
+    },
+    source: async (req, id, projectId, companyId) => {
+      const issue = await svc.getById(id);
+      if (!issue || issue.projectId !== projectId || issue.companyId !== companyId ||
+          issue.createdByUserId !== req.actor.userId || !(await decideIssueAccess(req, issue, "issue:read")).allowed) return null;
+      return {id:issue.id,identifier:issue.identifier,title:issue.title,description:issue.description};
+    }
+  }));
   return router;
 }
