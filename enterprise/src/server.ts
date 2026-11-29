@@ -1,3 +1,8 @@
+import {
+  approvalJoins,
+  approvalState,
+  approvalProgress,
+} from './approval-progress';
 import { createServer, type IncomingMessage } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -149,7 +154,14 @@ async function route(req: IncomingMessage): Promise<Reply> {
     );
     const rows = await tx(a.tenant, (db) =>
       db.query(
-        "SELECT id,pack,source_id,stage,revision,version,updated_at,data->'delivery'->>'status' AS delivery_status,COALESCE(data->'intake'->>'problem',data->'plan'->>'goal') AS goal FROM cases WHERE project=$1 AND ($2::text='owner' OR ($2='finance' AND pack='expense_precheck@1.0.0') OR ($2='requester' AND data->'intake'->>'requester'=$3)) ORDER BY updated_at DESC LIMIT 200",
+        `SELECT c.id,c.pack,c.source_id,c.stage,c.revision,c.version,c.updated_at,
+          c.data->'delivery'->>'status' AS delivery_status,
+          COALESCE(c.data->'intake'->>'problem',c.data->'plan'->>'goal') AS goal,
+          ${approvalState} AS approval_progress
+          FROM cases c ${approvalJoins}
+          WHERE c.project=$1 AND ($2::text='owner' OR ($2='finance' AND c.pack='expense_precheck@1.0.0')
+            OR ($2='requester' AND c.data->'intake'->>'requester'=$3))
+          ORDER BY c.updated_at DESC LIMIT 200`,
         [a.project, a.role, a.id],
       ),
     );
@@ -172,7 +184,10 @@ async function route(req: IncomingMessage): Promise<Reply> {
             'CASE_NOT_FOUND',
           );
           return {
-            body: await intakeView(db, c),
+            body: {
+              ...(await intakeView(db, c)),
+              approval_progress: await approvalProgress(db, c),
+            },
             headers: { etag: '"' + c.version + '"' },
           };
         }
@@ -232,6 +247,7 @@ async function route(req: IncomingMessage): Promise<Reply> {
         return {
           body: {
             ...(await view(db, c)),
+            approval_progress: await approvalProgress(db, c),
             ...(c.data.intake ? await intakeView(db, c) : {}),
           },
           headers: { etag: '"' + c.version + '"' },

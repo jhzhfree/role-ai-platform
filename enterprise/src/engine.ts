@@ -96,6 +96,8 @@ async function next(
     const approved = c.data.approved;
     if (
       a.revision !== c.revision ||
+      (a.kind === 'oa.request' &&
+        !(Date.parse(a.payload.snapshot?.valid_until) > Date.now())) ||
       (a.kind !== 'oa.request' &&
         !(a.kind === 'finance.handoff' && !c.data.review?.exceptions.length) &&
         (!authLive(c) || !approved.permitted_actions.includes(a.kind)))
@@ -404,12 +406,35 @@ export async function advance(
     if (!r) throw Error('审批实例等待回查');
     await locked((db, c) => observe(db, c, probe, r));
   }
-  const step = await locked(async (db, c) => ({
-    terminal: terminal(c),
-    job: await next(db, c, onlyId, lookupOnly),
-  }));
+  const step = await locked(async (db, c) => {
+    const job = await next(db, c, onlyId, lookupOnly);
+    const waitingForInput =
+      [
+        'RECEIVED',
+        'INTAKE_REVIEW',
+        'INTAKE_SUPPLEMENT',
+        'INTAKE_DEFERRED',
+        'INTAKE_PLANNING',
+        'NEEDS_REVISION',
+        'AWAITING_ACCEPTANCE',
+      ].includes(c.stage) ||
+      (c.stage === 'ANALYZING' &&
+        c.pack === CHANGE &&
+        !c.data.analysis?.requested);
+    const waitingForPerson =
+      !job &&
+      waitingForInput &&
+      !(
+        await db.query(
+          "SELECT 1 FROM actions WHERE case_id=$1 AND status IN ('PREPARED','DISPATCHING','UNKNOWN') LIMIT 1",
+          [c.id],
+        )
+      ).rowCount;
+    return { terminal: terminal(c), job, waitingForPerson };
+  });
   const j = step.job;
-  if (!j) return { terminal: step.terminal };
+  if (!j)
+    return { terminal: step.terminal, waitingForPerson: step.waitingForPerson };
   if (j.type === 'effect') {
     const a = j.a;
     let r: Data | null;

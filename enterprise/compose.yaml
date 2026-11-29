@@ -28,14 +28,27 @@ services:
     environment:
       NO_PROXY: "127.0.0.1,localhost,0.0.0.0"
       no_proxy: "127.0.0.1,localhost,0.0.0.0"
-    command: ["server","start-dev","--ip","0.0.0.0","--headless","--db-filename","/tmp/history/platform.db"]
+    # The development history store has one SQLite writer. Limit timer catch-up at startup.
+    command:
+      - server
+      - start-dev
+      - --ip
+      - 0.0.0.0
+      - --headless
+      - --sqlite-pragma
+      - journal_mode=WAL
+      - --dynamic-config-value
+      - history.timerProcessorSchedulerWorkerCount=1
+      - --db-filename
+      - /tmp/history/platform.db
     volumes: ["history:/tmp/history"]
     ports: ["127.0.0.1:${TEMPORAL_PORT:-57233}:7233"]
     healthcheck:
-      test: ["CMD","temporal","operator","cluster","health","--address","127.0.0.1:7233"]
-      interval: 2s
-      timeout: 3s
-      retries: 40
+      test: ["CMD","temporal","workflow","list","--namespace","default","--limit","1","--address","127.0.0.1:7233","--command-timeout","4s"]
+      interval: 10s
+      start_period: 15s
+      timeout: 6s
+      retries: 3
 volumes:
   database:
   history:

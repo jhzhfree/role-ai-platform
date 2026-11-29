@@ -7,7 +7,9 @@ import {
   workflowInfo,
 } from '@temporalio/workflow';
 const { advance } = proxyActivities<{
-  advance: (id: string) => Promise<{ terminal: boolean }>;
+  advance: (
+    id: string,
+  ) => Promise<{ terminal: boolean; waitingForPerson?: boolean }>;
 }>({
   startToCloseTimeout: '20 seconds',
   scheduleToCloseTimeout: '60 seconds',
@@ -21,13 +23,17 @@ export async function caseWorkflow(id: string): Promise<void> {
   });
   for (;;) {
     const before = wake;
+    let waitMs = 5000;
     try {
-      if ((await advance(id)).terminal) return;
+      const state = await advance(id);
+      if (state.terminal) return;
+      // Historic activity results omit the hint and retain their original timer.
+      if (state.waitingForPerson) waitMs = 30 * 60 * 1000;
     } catch {
       /* Durable timer retries the database read after a service outage. */
     }
     if (workflowInfo().continueAsNewSuggested)
       return continueAsNew<typeof caseWorkflow>(id);
-    await condition(() => wake !== before, '5 seconds');
+    await condition(() => wake !== before, waitMs);
   }
 }
