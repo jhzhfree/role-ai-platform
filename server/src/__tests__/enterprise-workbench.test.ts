@@ -115,6 +115,15 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
       const response = await submit();
       expect(response.status).toBe(202);
       const path = prefix + "/v1/cases/" + response.body.case_id;
+      const directory = prefix + "/v1/cases?view=workbench&q=PC-" + issue.id;
+      const own = await request(app).get(directory);
+      expect(own.body.counts).toEqual({ all: 1, action: 0, finished: 0 });
+      expect(own.body.items[0].id).toBe(response.body.case_id);
+      const other = await request(app).get(directory).set("x-fixture-user", "bob");
+      expect(other.body.counts).toEqual({ all: 0, action: 0, finished: 0 });
+      expect(other.body.items).toEqual([]);
+      const pending = await request(app).get(directory + "&queue=action").set("x-fixture-user", "lead");
+      expect(pending.body.items[0].next_action).toBe("评估需求");
       issue.title = "修改后的任务标题";
       expect((await submit()).body.case_id).toBe(response.body.case_id);
       expect(

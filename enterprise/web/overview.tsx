@@ -6,22 +6,37 @@ export const actionLabel = (role: string) =>
     ? '待我补充'
     : role === 'finance'
       ? '待我复核'
-      : '待评估';
-export function matchesQueue(item: CaseRow, role: string, filter: QueueFilter) {
-  if (filter === 'all') return true;
-  if (filter === 'finished')
-    return (
-      item.stage === 'CANCELED' ||
-      item.delivery_status === 'CLOSED' ||
-      (item.stage === 'ACCEPTED' && item.pack === 'expense_precheck@1.0.0')
-    );
+      : '待我办理';
+
+export type Directory = {
+  items: CaseRow[];
+  counts: Record<QueueFilter, number>;
+  page: number;
+  pages: number;
+};
+
+export function PageNav({
+  page,
+  pages,
+  change,
+}: {
+  page: number;
+  pages: number;
+  change: (page: number) => void;
+}) {
+  if (pages < 2) return null;
   return (
-    item.stage ===
-    (role === 'requester'
-      ? 'INTAKE_SUPPLEMENT'
-      : role === 'finance'
-        ? 'AWAITING_ACCEPTANCE'
-        : 'INTAKE_REVIEW')
+    <nav className="pageNav" aria-label="案件分页">
+      <button disabled={page <= 1} onClick={() => change(page - 1)}>
+        上一页
+      </button>
+      <span>
+        第 {page} / {pages} 页
+      </span>
+      <button disabled={page >= pages} onClick={() => change(page + 1)}>
+        下一页
+      </button>
+    </nav>
   );
 }
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -31,7 +46,9 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
 });
 export function Overview({
-  list,
+  directory,
+  search,
+  turn,
   role,
   label,
   open,
@@ -39,7 +56,9 @@ export function Overview({
   change,
   loading,
 }: {
-  list: CaseRow[];
+  directory: Directory | null;
+  search: string;
+  turn: (page: number) => void;
   role: string;
   label: (item: CaseRow) => string;
   open: (id: string) => void;
@@ -47,12 +66,16 @@ export function Overview({
   change: (filter: QueueFilter) => void;
   loading: boolean;
 }) {
-  const filtered = list.filter((r) => matchesQueue(r, role, filter));
+  const filtered = directory?.items ?? [];
   return (
     <div className="overview">
       <div className="overviewHead">
         <h1>办理概览</h1>
-        <p>统计范围为当前可见的最近 {list.length} 笔记录</p>
+        <p>
+          {search
+            ? '搜索「' + search + '」的可见案件'
+            : '当前项目中你可查看的案件'}
+        </p>
       </div>
       <div className="metrics" role="group" aria-label="按办理进度筛选">
         {(['all', 'action', 'finished'] as const).map((key) => (
@@ -70,11 +93,7 @@ export function Overview({
                   ? actionLabel(role)
                   : '已结束'}
             </span>
-            <strong>
-              {loading
-                ? '—'
-                : list.filter((r) => matchesQueue(r, role, key)).length}
-            </strong>
+            <strong>{loading ? '—' : directory?.counts[key]}</strong>
           </button>
         ))}
       </div>
@@ -89,7 +108,7 @@ export function Overview({
         {loading ? (
           <p role="status">正在加载案件…</p>
         ) : filtered.length ? (
-          filtered.slice(0, 8).map((r) => (
+          filtered.map((r) => (
             <button
               key={r.id}
               className="recentCase"
@@ -99,13 +118,18 @@ export function Overview({
                 <strong>{r.goal}</strong>
                 <small>{dateFormat.format(new Date(r.updated_at))}</small>
               </span>
-              <span className="caseStatus">{label(r)}</span>
+              <span className="caseStatus">
+                {filter === 'action' ? r.next_action : label(r)}
+              </span>
             </button>
           ))
         ) : (
           <p>当前没有符合条件的案件。</p>
         )}
       </div>
+      {directory && (
+        <PageNav page={directory.page} pages={directory.pages} change={turn} />
+      )}
     </div>
   );
 }

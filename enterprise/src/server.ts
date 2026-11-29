@@ -1,8 +1,5 @@
-import {
-  approvalJoins,
-  approvalState,
-  approvalProgress,
-} from './approval-progress';
+import { caseDirectory } from './case-directory';
+import { approvalProgress } from './approval-progress';
 import { createServer, type IncomingMessage } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -152,20 +149,9 @@ async function route(req: IncomingMessage): Promise<Reply> {
       403,
       'EMPLOYEE_REQUIRED',
     );
-    const rows = await tx(a.tenant, (db) =>
-      db.query(
-        `SELECT c.id,c.pack,c.source_id,c.stage,c.revision,c.version,c.updated_at,
-          c.data->'delivery'->>'status' AS delivery_status,
-          COALESCE(c.data->'intake'->>'problem',c.data->'plan'->>'goal') AS goal,
-          ${approvalState} AS approval_progress
-          FROM cases c ${approvalJoins}
-          WHERE c.project=$1 AND ($2::text='owner' OR ($2='finance' AND c.pack='expense_precheck@1.0.0')
-            OR ($2='requester' AND c.data->'intake'->>'requester'=$3))
-          ORDER BY c.updated_at DESC LIMIT 200`,
-        [a.project, a.role, a.id],
-      ),
-    );
-    return { body: rows.rows };
+    return {
+      body: await tx(a.tenant, (db) => caseDirectory(db, a, url.searchParams)),
+    };
   }
   if (method === 'GET' && resource === 'cases' && uid.test(id)) {
     return tx(

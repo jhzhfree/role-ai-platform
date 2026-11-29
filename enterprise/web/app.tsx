@@ -6,7 +6,8 @@ import { Milestones } from './milestones';
 import { MobileEntry } from './mobile';
 import {
   Overview,
-  matchesQueue,
+  PageNav,
+  type Directory,
   actionLabel,
   type QueueFilter,
 } from './overview';
@@ -179,7 +180,6 @@ async function download(path: string, name: string) {
 }
 function App() {
   const [me, setMe] = useState<Obj | null>(null),
-    [list, setList] = useState<Obj[]>([]),
     [id, select] = useState(''),
     [c, setC] = useState<Obj | null>(null);
   const [intakeKey, setIntakeKey] = useState<string>(() => crypto.randomUUID());
@@ -192,7 +192,24 @@ function App() {
   const [mobileList, setMobileList] = useState(false);
   const [share, setShare] = useState(false);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
-  const [loaded, setLoaded] = useState(false);
+  const [page, setPage] = useState(1);
+  const [revision, reload] = useState(0);
+  const [result, setResult] = useState<{ url: string; data: Directory } | null>(
+    null,
+  );
+  const directoryUrl =
+    '/v1/cases?' +
+    new URLSearchParams({
+      view: 'workbench',
+      queue: queueFilter,
+      page: String(page),
+      q: filter.trim(),
+    });
+  const directory = result?.url === directoryUrl ? result.data : null;
+  function changeQueue(value: QueueFilter) {
+    setPage(1);
+    setQueueFilter(value);
+  }
   const [intakeIssue, setIntakeIssue] = useState('');
   function enter(user: Obj) {
     setMe(user);
@@ -228,12 +245,7 @@ function App() {
   }, []);
   useEffect(() => {
     if (window.matchMedia('(max-width:700px)').matches) window.scrollTo(0, 0);
-  }, [id, form, queue, mobileList]);
-  async function refresh() {
-    const l = await get('/v1/cases');
-    setList(l);
-    if (id) setC(await get('/v1/cases/' + id));
-  }
+  }, [id, form, queue, mobileList, page, queueFilter]);
   useEffect(() => {
     if (!me) return;
     let live = true,
@@ -242,10 +254,10 @@ function App() {
       if (pending || document.hidden) return;
       pending = true;
       try {
-        const l = await get('/v1/cases');
+        const data: Directory = await get(directoryUrl);
         if (!live) return;
-        setList(l);
-        setLoaded(true);
+        setResult({ url: directoryUrl, data });
+        if (data.page !== page) setPage(data.page);
         const detail = id ? await get('/v1/cases/' + id) : null;
         if (live) {
           setC(detail);
@@ -268,7 +280,7 @@ function App() {
       clearInterval(i);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [id, me]);
+  }, [id, me, directoryUrl, revision]);
   async function run(fn: () => Promise<void>) {
     work(true);
     err('');
@@ -283,7 +295,8 @@ function App() {
   async function command(op: string, b: Obj) {
     if (!c) return;
     await post('/v1/cases/' + c.case_id + '/' + op, b, c.version);
-    await refresh();
+    setC(await get('/v1/cases/' + c.case_id));
+    reload((n) => n + 1);
   }
   if (!me && embedded)
     return <p role="status">{error || '正在验证企业身份…'}</p>;
@@ -364,8 +377,8 @@ function App() {
               setShare(false);
               setMobileList(false);
               setQueueFilter('all');
-              setLoaded(false);
-              setList([]);
+              setPage(1);
+              setResult(null);
               setFilter('');
               showQueue(false);
               select('');
@@ -474,44 +487,46 @@ function App() {
             搜索案件
             <input
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              maxLength={1000}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setPage(1);
+              }}
               placeholder="目标或源单号"
             />
           </label>
           <label className="queueFilter">
             办理进度
             <select
+              aria-label="办理进度"
               value={queueFilter}
-              onChange={(e) => setQueueFilter(e.target.value as QueueFilter)}
+              onChange={(e) => changeQueue(e.target.value as QueueFilter)}
             >
               <option value="all">全部记录</option>
               <option value="action">{actionLabel(me.role)}</option>
               <option value="finished">已结束</option>
             </select>
           </label>
-          {list
-            .filter(
-              (x) =>
-                matchesQueue(x, me.role, queueFilter) &&
-                (x.goal + x.source_id).includes(filter.trim()),
-            )
-            .map((x) => (
-              <button
-                key={x.id}
-                className={'item ' + (x.id === id ? 'selected' : '')}
-                onClick={() => openCase(x.id)}
-              >
-                <small>{x.source_id}</small>
-                <strong>{x.goal}</strong>
-                <span>{stage(x)}</span>
-              </button>
-            ))}
-          {loaded &&
-            !list.some(
-              (x) =>
-                matchesQueue(x, me.role, queueFilter) &&
-                (x.goal + x.source_id).includes(filter.trim()),
-            ) && <p>没有符合条件的案件</p>}
+          {directory?.items.map((x) => (
+            <button
+              key={x.id}
+              className={'item ' + (x.id === id ? 'selected' : '')}
+              onClick={() => openCase(x.id)}
+            >
+              <small>{x.source_id}</small>
+              <strong>{x.goal}</strong>
+              <span>{queueFilter === 'action' ? x.next_action : stage(x)}</span>
+            </button>
+          ))}
+          {!directory && <p role="status">正在加载案件…</p>}
+          {directory?.items.length === 0 && <p>没有符合条件的案件</p>}
+          {directory && (
+            <PageNav
+              page={directory.page}
+              pages={directory.pages}
+              change={setPage}
+            />
+          )}
         </aside>
         <article>
           {error && (
@@ -575,7 +590,7 @@ function App() {
                   select(r.case_id);
                   setC(await get('/v1/cases/' + r.case_id));
                   show('');
-                  await refresh();
+                  reload((n) => n + 1);
                 });
               }}
             />
@@ -875,13 +890,15 @@ function App() {
             <p role="status">{error ? '无法打开此案件。' : '正在读取案件…'}</p>
           ) : (
             <Overview
-              list={list}
+              directory={directory}
+              search={filter.trim()}
+              turn={setPage}
               role={me.role}
               label={stage}
               open={openCase}
               filter={queueFilter}
-              change={setQueueFilter}
-              loading={!loaded}
+              change={changeQueue}
+              loading={!directory}
             />
           )}
         </article>
