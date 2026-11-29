@@ -15,10 +15,12 @@ const outcomes: Record<string, string> = {
   REJECT: '拒绝',
 };
 export function IntakeForm({
+  initialIssue,
   busy,
   save,
 }: {
   busy: boolean;
+  initialIssue: string;
   save: (b: Obj) => void;
 }) {
   return (
@@ -33,12 +35,7 @@ export function IntakeForm({
       {location.pathname.startsWith('/api/companies/') && (
         <label>
           关联本人创建的 Paperclip 任务 UUID（可选）
-          <input
-            name="issue_id"
-            defaultValue={
-              new URLSearchParams(location.search).get('issue') ?? ''
-            }
-          />
+          <input name="issue_id" defaultValue={initialIssue} />
         </label>
       )}
       <label>

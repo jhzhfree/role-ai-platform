@@ -84,3 +84,28 @@ bash scripts/operations.sh report
 恢复到隔离网络并先核对账本，再切换对端、启动 Worker。对账包含签收数、生产结项数、按动作的回执状态、模型预留和实际计量。对同一个备份二次覆盖既有部署会被拒绝。
 
 应用凭据轮换可在维护窗口执行 `node scripts/rotate.mjs NODE_TOKEN`，再将新值通过凭据管理系统同步到执行节点并重新启动双方。轮换桥接密钥也需要同步 Paperclip 服务。数据库用户密码须同时在 Postgres 改密并更新部署配置。自研 OA、Jira、GitLab 的令牌按各自系统的签发/吊销机制轮换。
+
+## 移动办理与消息入口
+
+同一个 Paperclip 公司入口支持桌面和手机浏览器。在「办理概览」可按岗位查看待评估、待补充或待财务复核的记录。统计和筛选基于当前账号最近可见的最多 200 笔记录。「已结束」包含已取消的单据、财务已办结单据和已完成生产结项的软件变更。手机顶部可切换概览与案件列表；在案件详情使用「手机接入」可复制链接、扫码或调用设备支持的系统分享。
+
+正式部署使用手机可访问的 HTTPS Paperclip 公司地址，例如 `https://work.example.com/ACME/enterprise`。接收人使用自己的 Paperclip 账号登录，项目和角色校验由服务端执行。独立部署可使用相同查询参数并按该部署的身份方式登录。本机回环地址用于调试，页面会提示切换企业域名。二维码在浏览器本地生成。
+
+| 入口参数 | 打开的页面 |
+|---|---|
+| 无参数 | 当前公司办理概览 |
+| `?view=intake` | 员工需求表单 |
+| `?case=<案件 UUID>` | 登录后读取该案件的最新进展 |
+| `?issue=<Paperclip Issue UUID>` | 从本人 Paperclip 任务发起需求；关联源单时重新校验任务权限 |
+
+管理员可在已有飞书、企业微信应用或 OA 工作门户中配置链接。从 `enterprise/` 运行以下命令可生成**飞书自定义机器人卡片、企业微信群机器人 Markdown 或普通 URL**，由已有消息服务负责投递。生成器只在本机写标准输出。参数依次为渠道、公司办理台地址和目标，目标可为 `home`、`intake` 或案件 UUID。
+
+```bash
+node scripts/message-card.mjs feishu https://work.example.com/ACME/enterprise intake
+node scripts/message-card.mjs wecom https://work.example.com/ACME/enterprise 99fb78d2-fc48-4c2b-b1cc-695e43d63796
+node scripts/message-card.mjs url https://work.example.com/ACME/enterprise home
+```
+
+新消息渠道可从 `shared/entry.mjs` 调用 `entryUrl`，再按渠道格式封装。链接仅携带目标参数。默认模板不包含业务正文、访问令牌或 Webhook 密钥。公司登录回跳策略和手机 WebView 登录兼容性需在客户域名下联调。
+
+二维码依赖为 MIT 许可的 `qrcode-generator@2.0.4`，发布源码提交为 `83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8`。npm 归档及校验值记录在 `package-lock.json`。[上游源码](https://github.com/kazuhikoarase/qrcode-generator/tree/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8)

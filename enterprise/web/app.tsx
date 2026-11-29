@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { readEntry } from '../shared/entry.mjs';
+import { MobileEntry } from './mobile';
+import {
+  Overview,
+  matchesQueue,
+  actionLabel,
+  type QueueFilter,
+} from './overview';
 import { Criteria, Delivery, states } from './delivery';
 import { IntakeDetails, IntakeForm, intakeStages } from './intake';
 import { ChangeEvidence, AcceptanceForm, formatCny } from './acceptance';
@@ -78,6 +86,14 @@ const embedded = /^\/api\/companies\/[^/]+\/enterprise\/$/.test(
   location.pathname,
 );
 let token = '';
+class RequestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 async function request(path: string, init: RequestInit = {}) {
   const r = await fetch(embedded ? '.' + path : path, {
     ...init,
@@ -90,11 +106,13 @@ async function request(path: string, init: RequestInit = {}) {
   });
   if (!r.ok) {
     const v = await r.json().catch(() => ({}));
-    throw Error(
+    throw new RequestError(
+      r.status,
       r.status === 412
         ? '案件已有新进展，请按最新版本重试。'
         : ((
             {
+              CASE_NOT_FOUND: '当前账号无法查看此案件，请核对账号和入口。',
               APPROVAL_NOT_ACTIVE:
                 '当前批准已失效或案件已暂停，请重新核对审批。',
               ACCEPTANCE_EVIDENCE_MISMATCH:
@@ -153,19 +171,46 @@ function App() {
     [busy, work] = useState(false),
     [form, show] = useState(''),
     [filter, setFilter] = useState('');
+  const [mobileList, setMobileList] = useState(false);
+  const [share, setShare] = useState(false);
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
+  const [loaded, setLoaded] = useState(false);
+  const [intakeIssue, setIntakeIssue] = useState('');
+  function enter(user: Obj) {
+    setMe(user);
+    const entry = readEntry(location.search);
+    setIntakeIssue(embedded ? (entry.issue ?? '') : '');
+    if (entry.case) select(entry.case);
+    else if (entry.view === 'intake' || entry.issue) {
+      if (user.role === 'requester') show('intake');
+      else err('当前岗位可以查看办理进展，发起员工需求需要员工岗位。');
+    }
+  }
+  function resetView(directory: boolean) {
+    setMobileList(directory);
+    setIntakeIssue('');
+    showQueue(false);
+    select('');
+    setC(null);
+    show('');
+    err('');
+  }
+  function openCase(caseId: string) {
+    showQueue(false);
+    show('');
+    err('');
+    select(caseId);
+    setMobileList(false);
+  }
   useEffect(() => {
     if (embedded)
       void get('/v1/me')
-        .then((user) => {
-          setMe(user);
-          if (
-            user.role === 'requester' &&
-            new URLSearchParams(location.search).has('issue')
-          )
-            show('intake');
-        })
+        .then(enter)
         .catch((e) => err(String(e)));
   }, []);
+  useEffect(() => {
+    if (window.matchMedia('(max-width:700px)').matches) window.scrollTo(0, 0);
+  }, [id, form, queue, mobileList]);
   async function refresh() {
     const l = await get('/v1/cases');
     setList(l);
@@ -173,24 +218,37 @@ function App() {
   }
   useEffect(() => {
     if (!me) return;
-    let live = true;
+    let live = true,
+      pending = false;
     const update = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
       try {
         const l = await get('/v1/cases');
+        if (!live) return;
+        setList(l);
+        setLoaded(true);
         const detail = id ? await get('/v1/cases/' + id) : null;
         if (live) {
-          setList(l);
           setC(detail);
         }
       } catch (e) {
-        if (live) err(String(e));
+        if (live) {
+          if (e instanceof RequestError && [401, 403, 404].includes(e.status))
+            setC(null);
+          err(e instanceof Error ? e.message : String(e));
+        }
+      } finally {
+        pending = false;
       }
     };
     void update();
     const i = setInterval(update, 3000);
+    document.addEventListener('visibilitychange', update);
     return () => {
       live = false;
       clearInterval(i);
+      document.removeEventListener('visibilitychange', update);
     };
   }, [id, me]);
   async function run(fn: () => Promise<void>) {
@@ -226,7 +284,7 @@ function App() {
               const who = await get('/v1/me');
               if (!['owner', 'finance', 'requester'].includes(who.role))
                 throw Error('请使用员工身份登录');
-              setMe(who);
+              enter(who);
             });
           }}
         >
@@ -264,17 +322,31 @@ function App() {
   return (
     <>
       <header>
-        <div className="brand">
+        <button
+          type="button"
+          aria-label="返回办理概览"
+          className="brand"
+          onClick={() => resetView(false)}
+        >
           <span className="mark">岗</span> 岗位 AI <i>/</i> 项目办理台
-        </div>
-        <div>
-          {me.project}{' '}
+        </button>
+        <div className="headerTools">
+          <span className="projectName" title={me.project}>
+            {me.project}
+          </span>
+          <button className="shareButton" onClick={() => setShare(true)}>
+            手机接入
+          </button>{' '}
           <button
             hidden={embedded}
             className="quiet"
             onClick={() => {
               token = '';
               setMe(null);
+              setShare(false);
+              setMobileList(false);
+              setQueueFilter('all');
+              setLoaded(false);
               setList([]);
               setFilter('');
               showQueue(false);
@@ -288,14 +360,64 @@ function App() {
           </button>
         </div>
       </header>
-      <div className="layout">
+      {share && (
+        <MobileEntry
+          embedded={embedded}
+          destination={
+            id
+              ? { case: id }
+              : form === 'intake'
+                ? intakeIssue
+                  ? { issue: intakeIssue }
+                  : { view: 'intake' }
+                : {}
+          }
+          onClose={() => setShare(false)}
+        />
+      )}
+      <nav className="mobileNav" aria-label="工作台导航">
+        <button
+          aria-current={
+            !mobileList && !id && !form && !queue ? 'page' : undefined
+          }
+          onClick={() => resetView(false)}
+        >
+          概览
+        </button>
+        <button
+          aria-current={
+            mobileList && !id && !form && !queue ? 'page' : undefined
+          }
+          onClick={() => resetView(true)}
+        >
+          案件列表
+        </button>
+        {me.role === 'requester' && (
+          <button
+            onClick={() => {
+              resetView(false);
+              show('intake');
+            }}
+          >
+            新需求
+          </button>
+        )}
+      </nav>
+      <div
+        className={
+          'layout ' +
+          (mobileList && !id && !form && !queue
+            ? 'showDirectory'
+            : 'showContent')
+        }
+      >
         <aside>
           <div className="sectionTitle">
             <h2>{me.role === 'requester' ? '我的需求' : '案件'}</h2>
             {me.role === 'requester' && (
               <button
                 onClick={() => {
-                  select('');
+                  resetView(false);
                   show('intake');
                   err('');
                 }}
@@ -338,25 +460,40 @@ function App() {
               placeholder="目标或源单号"
             />
           </label>
+          <label className="queueFilter">
+            办理进度
+            <select
+              value={queueFilter}
+              onChange={(e) => setQueueFilter(e.target.value as QueueFilter)}
+            >
+              <option value="all">全部记录</option>
+              <option value="action">{actionLabel(me.role)}</option>
+              <option value="finished">已结束</option>
+            </select>
+          </label>
           {list
-            .filter((x) => (x.goal + x.source_id).includes(filter))
+            .filter(
+              (x) =>
+                matchesQueue(x, me.role, queueFilter) &&
+                (x.goal + x.source_id).includes(filter.trim()),
+            )
             .map((x) => (
               <button
                 key={x.id}
                 className={'item ' + (x.id === id ? 'selected' : '')}
-                onClick={() => {
-                  showQueue(false);
-                  select(x.id);
-                  show('');
-                  err('');
-                }}
+                onClick={() => openCase(x.id)}
               >
                 <small>{x.source_id}</small>
                 <strong>{x.goal}</strong>
                 <span>{stage(x)}</span>
               </button>
             ))}
-          {!list.length && <p>尚无案件</p>}
+          {loaded &&
+            !list.some(
+              (x) =>
+                matchesQueue(x, me.role, queueFilter) &&
+                (x.goal + x.source_id).includes(filter.trim()),
+            ) && <p>没有符合条件的案件</p>}
         </aside>
         <article>
           {error && (
@@ -375,6 +512,8 @@ function App() {
             />
           ) : form === 'intake' ? (
             <IntakeForm
+              key={intakeIssue}
+              initialIssue={intakeIssue}
               busy={busy}
               save={(b) =>
                 run(async () => {
@@ -710,15 +849,18 @@ function App() {
                   ))}
               </section>
             </>
+          ) : id ? (
+            <p role="status">{error ? '无法打开此案件。' : '正在读取案件…'}</p>
           ) : (
-            <div className="empty">
-              <h1>项目办理台</h1>
-              <p>
-                {me.role === 'requester'
-                  ? '点击「发起需求」提交问题，或选择已有需求查看进度。'
-                  : '从左侧选择案件。'}
-              </p>
-            </div>
+            <Overview
+              list={list}
+              role={me.role}
+              label={stage}
+              open={openCase}
+              filter={queueFilter}
+              change={setQueueFilter}
+              loading={!loaded}
+            />
           )}
         </article>
       </div>

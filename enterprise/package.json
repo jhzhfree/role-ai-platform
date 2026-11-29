@@ -6,7 +6,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "build": "tsc && tsc -p tsconfig.web.json && esbuild web/app.tsx --bundle --minify --outdir=public --entry-names=app && cp web/index.html public/",
+    "build": "tsc && tsc -p tsconfig.web.json && esbuild web/app.tsx --bundle --minify --legal-comments=eof --outdir=public --entry-names=app && cp web/index.html public/",
     "start": "node --env-file=.env dist/server.js",
     "worker": "node --env-file=.env dist/worker.js",
     "simulator": "node --env-file=.env dist/simulator.js",
@@ -19,6 +19,7 @@
     "canonicalize": "5.1.0",
     "jose": "^6.2.18",
     "pg": "8.23.1",
+    "qrcode-generator": "2.0.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

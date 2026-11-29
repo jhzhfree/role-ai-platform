@@ -1,3 +1,4 @@
+import { entryQuery, readEntry } from "../../enterprise/shared/entry.mjs";
 import { useCoordinatorWorkspaceEnabled } from "./hooks/useCoordinatorWorkspaceEnabled";
 import { AgentChats } from "./pages/AgentChats";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
@@ -143,8 +144,7 @@ const ProductionOrgChart = lazy(() => import("./pages/OrgChart.production").then
 
 function EnterprisePage() {
   const { search } = useLocation();
-  const issue = new URLSearchParams(search).get("issue") ?? "";
-  const query = /^[a-f0-9-]{36}$/.test(issue) ? "?issue=" + issue : "";
+  const query = entryQuery(readEntry(search));
   const { selectedCompanyId } = useCompany();
   return selectedCompanyId ? <iframe key={selectedCompanyId} className="h-full min-h-screen w-full border-0" title="企业业务办理台" src={`/api/companies/${encodeURIComponent(selectedCompanyId)}/enterprise/${query}`} /> : null;
 }
