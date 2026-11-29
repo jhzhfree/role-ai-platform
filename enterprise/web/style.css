@@ -501,3 +501,11 @@ button:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px so
   .layout button,.mobileEntry button {min-height:44px;}
   .layout dl {grid-template-columns:minmax(64px,24%) minmax(0,1fr);}
 }
+.milestones {margin-block:16px;}
+.milestones h2 {margin:0 0 12px;}
+.milestoneList {list-style:none;margin:0;padding:0;}
+.milestoneList li {position:relative;display:grid;gap:3px;margin:0;padding:0 0 14px 18px;border-left:2px solid var(--border);}
+.milestoneList li::before {content:"";position:absolute;top:.45em;left:-5px;width:8px;height:8px;border-radius:50%;background:#52739a;}
+.milestoneList li:last-child {border-color:transparent;}
+.milestoneList time {color:#526580;font-size:13px;font-variant-numeric:tabular-nums;}
+.milestones summary {cursor:pointer;padding:10px 0;color:#365580;}

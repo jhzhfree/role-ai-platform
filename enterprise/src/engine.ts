@@ -547,7 +547,10 @@ export async function advance(
         c.data.round++;
         for (const k of ['task', 'artifact', 'draft', 'ci']) delete c.data[k];
       }
-      await event(db, c, 'IndependentCIObserved', worker, { result: r });
+      await event(db, c, 'IndependentCIObserved', worker, {
+        result: r,
+        outcome: c.stage === 'AWAITING_ACCEPTANCE' ? 'PASSED' : 'REWORK',
+      });
     });
   }
   return { terminal: false };

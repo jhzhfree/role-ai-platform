@@ -60,5 +60,11 @@ with sync_playwright() as pw:
     expect(applicant.locator("article dt").get_by_text("项目包",exact=True)).to_be_visible(timeout=15000)
     expect(applicant.locator("article")).to_contain_text("允许说明原因后提交")
     assert not applicant.get_by_role("button",name="编制立项方案",exact=True).count()
-    print("双身份浏览器办理通过", case_id)
+    for page in [applicant, owner]:
+        timeline = page.get_by_role("region", name="立项与交付记录")
+        expect(timeline.get_by_text("项目包已建立", exact=True)).to_be_visible()
+        expect(timeline.get_by_text("已提交 OA 请示", exact=True)).to_be_hidden()
+        timeline.locator("summary").click()
+        expect(timeline.get_by_text("已提交 OA 请示", exact=True)).to_be_visible()
+    print("双身份浏览器办理与立项记录通过", case_id)
     browser.close()

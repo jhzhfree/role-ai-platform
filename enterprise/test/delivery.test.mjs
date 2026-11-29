@@ -16,6 +16,7 @@ import { submitPatch } from '../scripts/device.mjs';
 
 test('两条获批条目映射到 CI，部署核单、回滚、重发、观察及结项保留原签收证据', async () => {
   const input = await sampleChange();
+  input.plan.checks.push('message.single-line');
   input.plan.criteria = input.plan.checks.slice(0, 2).map((check, i) => ({
     id: 'REQ-' + i,
     owner: '实施',
@@ -31,13 +32,21 @@ test('两条获批条目映射到 CI，部署核单、回滚、重发、观察�
       expected: '明确提示',
     },
   });
+  assert.deepEqual((await ok('/v1/cases/' + id, { token })).milestones, []);
   await change(id, 'assessments', { outcome: 'RECOMMEND', note: '纳入项目' });
   await change(id, 'initiation', {
     plan: input.plan,
     valid_until: new Date(Date.now() + 86400000).toISOString(),
   });
   await approve(id);
-  await until(id, (c) => c.task && !c.task.completed);
+  const firstTask = (await until(id, (c) => c.task && !c.task.completed)).task;
+  const multiline = patch
+    .replace('@@ -1 +1 @@', '@@ -1 +1,2 @@')
+    .replace('+approved change', '+first\n+second');
+  await submitPatch(multiline, id);
+  await until(id, (c) => c.task && c.task.id !== firstTask.id);
+  const rework = await ok('/v1/cases/' + id, { token });
+  assert.equal(rework.milestones[0].code, 'IndependentCIObserved.REWORK');
   await submitPatch(patch, id);
   const candidate = (await until(id, (c) => c.stage === 'AWAITING_ACCEPTANCE'))
     .candidate;
@@ -145,6 +154,34 @@ test('两条获批条目映射到 CI，部署核单、回滚、重发、观察�
     version: (await read(id)).version,
     body: { note: '实际使用正常' },
   });
+  const { milestones } = await ok(path, { token });
+  assert.deepEqual((await read(id)).milestones, milestones);
+  assert.deepEqual(milestones.map((m) => m.code).reverse(), [
+    'ApprovalRequested',
+    'oa.request',
+    'DecisionObserved.APPROVED',
+    'project.create',
+    'Leasecomplete',
+    'git.draft',
+    'IndependentCIObserved.REWORK',
+    'Leasecomplete',
+    'git.draft',
+    'IndependentCIObserved.PASSED',
+    'HumanAcceptance.ACCEPTED',
+    'project.attach',
+    'DeliveryProgressed.OBSERVING',
+    'DeliveryProgressed.INCIDENT',
+    'DeliveryProgressed.ROLLED_BACK',
+    'DeliveryProgressed.OBSERVING',
+    'DeliveryProgressed.AWAITING_CLOSURE',
+    'DeliveryProgressed.CLOSED',
+    'ApplicantFeedback',
+  ]);
+  for (const [i, item] of milestones.entries()) {
+    assert.deepEqual(Object.keys(item).sort(), ['code', 'label', 'occurred_at', 'version']);
+    assert.ok(item.label && Number.isFinite(Date.parse(item.occurred_at)));
+    if (i > 0) assert.ok(milestones[i - 1].version > item.version);
+  }
   const evidence = await ok(path + '/delivery-evidence');
   assert.equal(evidence.delivery.applicant_feedback.note, '实际使用正常');
   assert.equal(evidence.delivery.status, 'CLOSED');

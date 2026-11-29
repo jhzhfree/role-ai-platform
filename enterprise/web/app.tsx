@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { readEntry } from '../shared/entry.mjs';
+import { Milestones } from './milestones';
 import { MobileEntry } from './mobile';
 import {
   Overview,
@@ -579,7 +580,10 @@ function App() {
               }}
             />
           ) : chosen?.intake && (me.role === 'requester' || !chosen.plan) ? (
-            intakeDetails
+            <>
+              {intakeDetails}
+              <Milestones key={chosen.case_id} items={chosen.milestones} />
+            </>
           ) : chosen ? (
             <>
               <div className="kicker">
@@ -608,6 +612,7 @@ function App() {
                   submit={(b) => run(() => command('receipt-reviews', b))}
                 />
               ))}
+              <Milestones key={chosen.case_id} items={chosen.milestones} />
               {chosen.intake && (
                 <details>
                   <summary>查看原始需求与评估</summary>

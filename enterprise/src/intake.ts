@@ -9,6 +9,7 @@ import {
   type Data,
   type Row,
 } from './common';
+import { intakeMilestones } from './intake-milestones';
 import { pin } from './catalog';
 import { CHANGE, plan } from './packs';
 import { decision } from './commands';
@@ -158,6 +159,7 @@ export async function intakeView(db: PoolClient, c: Row) {
       expected: c.data.intake.expected,
     },
     updates,
+    milestones: await intakeMilestones(db, c),
     delivery_progress: c.data.delivery && {
       status: c.data.delivery.status,
       feedback: c.data.delivery.closure?.feedback,
