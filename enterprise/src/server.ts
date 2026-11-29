@@ -274,7 +274,13 @@ async function route(req: IncomingMessage): Promise<Reply> {
     (resource === 'cases' &&
       uid.test(id) &&
       parts.length === 4 &&
-      ['assessments', 'supplements', 'initiation', 'feedback'].includes(op))
+      [
+        'assessments',
+        'supplements',
+        'initiation',
+        'feedback',
+        'intake-claim',
+      ].includes(op))
   ) {
     check(
       a.project === project &&
@@ -413,6 +419,7 @@ async function route(req: IncomingMessage): Promise<Reply> {
               409,
               'CASE_CLOSED',
             );
+            delete c.data.intake_owner;
             c.data.cancelRequested = true;
             c.data.active = false;
             c.data.hold = str(b.reason, 'REASON');

@@ -1,6 +1,6 @@
 import React from 'react';
 type CaseRow = Record<string, any>;
-export type QueueFilter = 'all' | 'action' | 'finished';
+export type QueueFilter = 'all' | 'action' | 'claimed' | 'finished';
 export const actionLabel = (role: string) =>
   role === 'requester'
     ? '待我补充'
@@ -10,7 +10,8 @@ export const actionLabel = (role: string) =>
 
 export type Directory = {
   items: CaseRow[];
-  counts: Record<QueueFilter, number>;
+  counts: Record<Exclude<QueueFilter, 'claimed'>, number>;
+  claimed_count: number;
   page: number;
   pages: number;
 };
@@ -67,6 +68,16 @@ export function Overview({
   loading: boolean;
 }) {
   const filtered = directory?.items ?? [];
+  const queues: QueueFilter[] =
+    role === 'owner'
+      ? ['all', 'action', 'claimed', 'finished']
+      : ['all', 'action', 'finished'];
+  const labels: Record<QueueFilter, string> = {
+    all: '全部记录',
+    action: actionLabel(role),
+    claimed: '我认领的需求',
+    finished: '已结束',
+  };
   return (
     <div className="overview">
       <div className="overviewHead">
@@ -77,8 +88,12 @@ export function Overview({
             : '当前项目中你可查看的案件'}
         </p>
       </div>
-      <div className="metrics" role="group" aria-label="按办理进度筛选">
-        {(['all', 'action', 'finished'] as const).map((key) => (
+      <div
+        className={role === 'owner' ? 'metrics ownerMetrics' : 'metrics'}
+        role="group"
+        aria-label="按办理进度筛选"
+      >
+        {queues.map((key) => (
           <button
             key={key}
             type="button"
@@ -86,25 +101,19 @@ export function Overview({
             className={'metric metric-' + key}
             onClick={() => change(key)}
           >
-            <span>
-              {key === 'all'
-                ? '全部记录'
-                : key === 'action'
-                  ? actionLabel(role)
-                  : '已结束'}
-            </span>
-            <strong>{loading ? '—' : directory?.counts[key]}</strong>
+            <span>{labels[key]}</span>
+            <strong>
+              {loading
+                ? '—'
+                : key === 'claimed'
+                  ? directory?.claimed_count
+                  : directory?.counts[key]}
+            </strong>
           </button>
         ))}
       </div>
       <div className="recentList">
-        <h2>
-          {filter === 'all'
-            ? '最近更新'
-            : filter === 'action'
-              ? actionLabel(role)
-              : '已结束'}
-        </h2>
+        <h2>{filter === 'all' ? '最近更新' : labels[filter]}</h2>
         {loading ? (
           <p role="status">正在加载案件…</p>
         ) : filtered.length ? (
@@ -116,7 +125,12 @@ export function Overview({
             >
               <span>
                 <strong>{r.goal}</strong>
-                <small>{dateFormat.format(new Date(r.updated_at))}</small>
+                <small>
+                  {dateFormat.format(new Date(r.updated_at))}
+                  {r.intake_owner &&
+                    filter !== 'claimed' &&
+                    ' · 办理人 ' + r.intake_owner}
+                </small>
               </span>
               <span className="caseStatus">
                 {filter === 'action' ? r.next_action : label(r)}

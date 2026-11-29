@@ -512,3 +512,7 @@ button:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px so
 .pageNav {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:14px;}
 .pageNav span {color:#526580;font-size:13px;font-variant-numeric:tabular-nums;}
 .pageNav button {color:var(--ink);background:#fff;border:1px solid var(--border);}
+.ownerMetrics {grid-template-columns:repeat(4,minmax(0,1fr));}
+.intakeClaim {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;border-block:1px solid var(--border);padding:12px 0;}
+.intakeClaim strong,.intakeClaim small {display:block;overflow-wrap:anywhere;}
+@media (max-width:700px) {.ownerMetrics {grid-template-columns:repeat(2,minmax(0,1fr));}}

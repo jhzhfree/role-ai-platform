@@ -79,6 +79,30 @@ export async function intakeCommand(
 ) {
   const intake = c.data.intake;
   check(intake && c.data.active, 409, 'INTAKE_NOT_READY');
+  const assignee = c.data.intake_owner;
+  if (op === 'intake-claim') {
+    check(actor.role === 'owner', 403, 'OWNER_REQUIRED');
+    check(c.stage.startsWith('INTAKE_'), 409, 'INTAKE_NOT_READY');
+    check(
+      ['claim', 'release'].includes(b.operation),
+      400,
+      'INVALID_CLAIM_OPERATION',
+    );
+    if (b.operation === 'claim') {
+      check(!assignee || assignee === actor.id, 409, 'INTAKE_ALREADY_CLAIMED');
+      if (!assignee) {
+        c.data.intake_owner = actor.id;
+        await event(db, c, 'IntakeClaimed', actor.id);
+      }
+    } else {
+      check(assignee === actor.id, 409, 'INTAKE_CLAIM_REQUIRED');
+      delete c.data.intake_owner;
+      await event(db, c, 'IntakeReleased', actor.id);
+    }
+    return receiptView(c);
+  }
+  if (op === 'assessments' || op === 'initiation')
+    check(!assignee || assignee === actor.id, 409, 'INTAKE_ALREADY_CLAIMED');
   if (op === 'feedback') {
     check(
       actor.id === intake.requester &&
@@ -124,11 +148,15 @@ export async function intakeCommand(
     };
     intake.assessment = assessment;
     c.stage = outcomes[b.outcome];
-    if (b.outcome === 'REJECT') c.data.active = false;
+    if (b.outcome === 'REJECT') {
+      c.data.active = false;
+      delete c.data.intake_owner;
+    }
     await event(db, c, 'IntakeAssessed', actor.id, assessment);
   } else {
     check(op === 'initiation' && actor.role === 'owner', 403, 'OWNER_REQUIRED');
     check(c.stage === 'INTAKE_PLANNING', 409, 'INTAKE_NOT_READY');
+    delete c.data.intake_owner;
     c.data.plan = plan(CHANGE, b.plan);
     const { rows } = await db.query(
       "SELECT version,kind,actor,detail FROM history WHERE case_id=$1 AND kind IN ('IntakeAssessed','IntakeSupplemented') ORDER BY version",
@@ -145,12 +173,13 @@ export async function intakeCommand(
 // Deliberately return only applicant-visible business progress.
 export async function intakeView(db: PoolClient, c: Row) {
   const { rows: updates } = await db.query(
-    "SELECT version,kind,actor,detail,occurred_at FROM history WHERE case_id=$1 AND kind IN ('IntakeAssessed','IntakeSupplemented','IntakeHandedOff') ORDER BY version",
+    "SELECT version,kind,actor,detail,occurred_at FROM history WHERE case_id=$1 AND kind IN ('IntakeAssessed','IntakeSupplemented','IntakeHandedOff','IntakeClaimed','IntakeReleased') ORDER BY version",
     [c.id],
   );
   return {
     ...receiptView(c),
     source_id: c.source_id,
+    intake_owner: c.data.intake_owner ?? null,
     intake: {
       source_issue: c.data.intake.source_issue,
       requester: c.data.intake.requester,

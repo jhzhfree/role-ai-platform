@@ -138,6 +138,9 @@ async function request(path: string, init: RequestInit = {}) {
                 '交付证据与冻结要求不一致，请核对后退回返工或修订方案。',
               CANDIDATE_CHANGED: '候选证据已更新，请核对新版本并重新填写意见。',
               RECEIPT_NO_LONGER_PENDING: '该动作已有新结果，请刷新案件。',
+              INTAKE_ALREADY_CLAIMED:
+                '这笔需求已由其他负责人认领，请查看当前办理人。',
+              INTAKE_CLAIM_REQUIRED: '只有当前认领人可以释放这笔需求。',
               RECEIPT_ALREADY_CLAIMED: '这笔回执已被认领。',
               RECEIPT_CLAIM_REQUIRED: '请先认领这笔回执。',
               LOOKUP_ALREADY_PENDING: '连接器正在核对，请等待结果。',
@@ -340,6 +343,7 @@ function App() {
       key={chosen.case_id + '/' + chosen.version}
       item={chosen}
       role={me.role}
+      user={me.id}
       busy={busy}
       stage={stage(chosen)}
       next={nextTask(chosen)}
@@ -504,6 +508,9 @@ function App() {
             >
               <option value="all">全部记录</option>
               <option value="action">{actionLabel(me.role)}</option>
+              {me.role === 'owner' && (
+                <option value="claimed">我认领的需求</option>
+              )}
               <option value="finished">已结束</option>
             </select>
           </label>
@@ -516,6 +523,9 @@ function App() {
               <small>{x.source_id}</small>
               <strong>{x.goal}</strong>
               <span>{queueFilter === 'action' ? x.next_action : stage(x)}</span>
+              {x.intake_owner && queueFilter !== 'claimed' && (
+                <small>办理人 · {x.intake_owner}</small>
+              )}
             </button>
           ))}
           {!directory && <p role="status">正在加载案件…</p>}

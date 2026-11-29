@@ -34,6 +34,7 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
         alice: "requester",
         bob: "requester",
         lead: "owner",
+        deputy: "owner",
       }),
     };
     for (const [k, v] of Object.entries(setup)) vi.stubEnv(k, v);
@@ -119,11 +120,113 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
       const own = await request(app).get(directory);
       expect(own.body.counts).toEqual({ all: 1, action: 0, finished: 0 });
       expect(own.body.items[0].id).toBe(response.body.case_id);
-      const other = await request(app).get(directory).set("x-fixture-user", "bob");
+      const other = await request(app)
+        .get(directory)
+        .set("x-fixture-user", "bob");
       expect(other.body.counts).toEqual({ all: 0, action: 0, finished: 0 });
       expect(other.body.items).toEqual([]);
-      const pending = await request(app).get(directory + "&queue=action").set("x-fixture-user", "lead");
+      const pending = await request(app)
+        .get(directory + "&queue=action")
+        .set("x-fixture-user", "lead");
       expect(pending.body.items[0].next_action).toBe("评估需求");
+      const write = (
+        user: string,
+        op: string,
+        version: number,
+        payload: object,
+        key: string = randomUUID(),
+      ) =>
+        request(app)
+          .post(path + "/" + op)
+          .set("x-fixture-user", user)
+          .set("x-enterprise-request", "workbench")
+          .set("idempotency-key", key)
+          .set("if-match", '"' + version + '"')
+          .send(payload);
+      const version = response.body.version;
+      const candidates = ["lead", "deputy"];
+      const keys = candidates.map(() => randomUUID());
+      const race = await Promise.all(
+        candidates.map((actor, i) =>
+          write(
+            actor,
+            "intake-claim",
+            version,
+            { operation: "claim" },
+            keys[i],
+          ),
+        ),
+      );
+      expect(race.map((r) => r.status).sort()).toEqual([202, 412]);
+      const i = race.findIndex((r) => r.status === 202);
+      const winner = candidates[i],
+        peer = candidates[1 - i];
+      let v = race[i].body.version;
+      expect(
+        (
+          await write(
+            winner,
+            "intake-claim",
+            version,
+            { operation: "claim" },
+            keys[i],
+          )
+        ).body,
+      ).toEqual(race[i].body);
+      const claim = (user: string, operation: string) =>
+        write(user, "intake-claim", v, { operation });
+      const list = (user: string, queue: string) =>
+        request(app)
+          .get(directory + "&queue=" + queue)
+          .set("x-fixture-user", user);
+      expect((await list(winner, "claimed")).body.claimed_count).toBe(1);
+      expect((await list(peer, "action")).body.items).toHaveLength(0);
+      expect((await list(peer, "all")).body.items[0].intake_owner).toBe(
+        "paperclip/" + winner,
+      );
+      expect((await claim(peer, "claim")).status).toBe(409);
+      expect((await claim(peer, "release")).status).toBe(409);
+      expect((await claim("alice", "claim")).status).toBe(403);
+      const assess = (user: string, outcome: string) =>
+        write(user, "assessments", v, { outcome, note: "评估意见" });
+      expect((await assess(peer, "RECOMMEND")).status).toBe(409);
+      const supplement = await assess(winner, "SUPPLEMENT");
+      expect(supplement.status).toBe(202);
+      v = supplement.body.version;
+      expect((await list(winner, "claimed")).body.items).toHaveLength(1);
+      expect((await list(winner, "action")).body.items).toHaveLength(0);
+      expect((await list("alice", "action")).body.items).toHaveLength(1);
+      const material = await write("alice", "supplements", v, {
+        note: "已补材料",
+      });
+      expect(material.status).toBe(202);
+      v = material.body.version;
+      const release = await claim(winner, "release");
+      expect(release.status).toBe(202);
+      v = release.body.version;
+      expect((await list(peer, "action")).body.items).toHaveLength(1);
+      const takeover = await claim(peer, "claim");
+      expect(takeover.status).toBe(202);
+      v = takeover.body.version;
+      const planning = await assess(peer, "RECOMMEND");
+      expect(planning.status).toBe(202);
+      expect(
+        (await write(winner, "initiation", planning.body.version, {})).body
+          .code,
+      ).toBe("INTAKE_ALREADY_CLAIMED");
+      const detail = (await request(app).get(path)).body;
+      expect(detail.intake_owner).toBe("paperclip/" + peer);
+      expect(
+        detail.updates
+          .filter((u: { kind: string }) =>
+            ["IntakeClaimed", "IntakeReleased"].includes(u.kind),
+          )
+          .map((u: { actor: string }) => u.actor),
+      ).toEqual([
+        "paperclip/" + winner,
+        "paperclip/" + winner,
+        "paperclip/" + peer,
+      ]);
       issue.title = "修改后的任务标题";
       expect((await submit()).body.case_id).toBe(response.body.case_id);
       expect(

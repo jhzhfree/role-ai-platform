@@ -116,7 +116,11 @@ bash scripts/operations.sh report
 | 财务 · 待我复核 | 当前项目的费用预审进入人工验收环节 |
 | 已结束 | 已取消的单据、已办结的费用单和已完成生产结项的软件变更 |
 
-同岗位的负责人共用项目待办。案件打开后提交操作，服务端再校验角色、版本及授权。`GET /v1/cases?view=workbench` 支持 `queue=all|action|finished`、从 1 开始的 `page`、字面搜索词 `q`。响应含当前页 `items`、三项 `counts`、`page` 和 `pages`。无搜索结果时返回空的第 1 页。既有调用方可继续通过 `GET /v1/cases` 读取最近 200 单的数组。
+评估到提交立项期间，项目负责人可在需求详情点击「认领需求」。未认领的单据可直接办理，已认领的单据由认领人评估和提交立项。其他负责人仍能在全部记录里查看该单。发起人能看到办理人，并在收到要求后补充材料。等待补充、暂缓和编制方案期间都保留原认领人。负责人首页的「我认领的需求」包含这些等待中的单据。
+
+本人点击「释放认领」后，其他项目负责人即可接手。提交立项、评估拒绝或取消案件时结束本次认领，历史保留经办账号与时间。项目原有取消权限继续生效。此版通过当前账号标识显示办理人。
+
+`POST /v1/cases/{id}/intake-claim` 接受 `{"operation":"claim"}` 或 `{"operation":"release"}`，办理人取自会话。请求沿用 `If-Match` 和 `Idempotency-Key`。负责人使用 `queue=claimed` 查询自己的认领。目录响应的 `claimed_count` 给出匹配搜索条件的本人认领总数。案件打开后提交操作，服务端再校验角色、版本及授权。`GET /v1/cases?view=workbench` 支持 `queue=all|action|finished|claimed`、从 1 开始的 `page`、字面搜索词 `q`。响应含当前页 `items`、三项 `counts`、`page` 和 `pages`。无搜索结果时返回空的第 1 页。既有调用方可继续通过 `GET /v1/cases` 读取最近 200 单的数组。
 
 正式部署使用手机可访问的 HTTPS Paperclip 公司地址，例如 `https://work.example.com/ACME/enterprise`。接收人使用自己的 Paperclip 账号登录，项目和角色校验由服务端执行。独立部署可使用相同查询参数并按该部署的身份方式登录。本机回环地址用于调试，页面会提示切换企业域名。二维码在浏览器本地生成。
 

@@ -19,6 +19,7 @@ const action = `CASE
   WHEN $2='requester' AND c.stage='INTAKE_SUPPLEMENT' THEN '补充材料'
   WHEN $2='finance' AND c.stage='AWAITING_ACCEPTANCE' THEN '复核费用'
   WHEN $2<>'owner' THEN NULL
+  WHEN c.data->>'intake_owner' <> $3 THEN NULL
   WHEN c.stage='INTAKE_REVIEW' THEN '评估需求'
   WHEN c.stage='INTAKE_PLANNING' THEN '编制立项方案'
   WHEN c.stage='RECEIVED' THEN '确认办理目标'
@@ -59,7 +60,8 @@ export async function caseDirectory(
   const page = Number(query.get('page') ?? 1);
   const search = (query.get('q') ?? '').trim();
   check(
-    ['all', 'action', 'finished'].includes(queue) &&
+    (['all', 'action', 'finished'].includes(queue) ||
+      (queue === 'claimed' && actor.role === 'owner')) &&
       Number.isSafeInteger(page) &&
       page >= 1 &&
       search.length <= 1000,
@@ -70,7 +72,7 @@ export async function caseDirectory(
   // page when other users complete the last few cases during polling.
   const result = await db.query(
     `WITH visible AS (
-      SELECT ${fields}, ${action} AS next_action,
+      SELECT ${fields}, ${action} AS next_action, c.data->>'intake_owner' AS intake_owner,
         (c.stage='CANCELED' OR COALESCE(c.data #>> '{delivery,status}','')='CLOSED'
           OR (c.stage='ACCEPTED' AND c.pack='${EXPENSE}')) AS finished
       ${scope}
@@ -78,15 +80,16 @@ export async function caseDirectory(
       SELECT * FROM visible WHERE $4='' OR strpos(lower(goal),lower($4))>0 OR strpos(lower(source_id),lower($4))>0
     ), totals AS (
       SELECT count(*)::int AS all_count, count(next_action)::int AS action_count,
-        count(*) FILTER (WHERE finished)::int AS finished_count FROM matched
+        count(*) FILTER (WHERE finished)::int AS finished_count,
+        count(*) FILTER (WHERE intake_owner=$3 AND $2='owner')::int AS claimed_count FROM matched
     ), paging AS (
-      SELECT *, greatest(1,ceil((CASE $5 WHEN 'action' THEN action_count WHEN 'finished' THEN finished_count ELSE all_count END)::numeric/$7::int)::int) AS pages FROM totals
+      SELECT *, greatest(1,ceil((CASE $5 WHEN 'action' THEN action_count WHEN 'claimed' THEN claimed_count WHEN 'finished' THEN finished_count ELSE all_count END)::numeric/$7::int)::int) AS pages FROM totals
     ), selected AS (
-      SELECT * FROM matched WHERE $5='all' OR ($5='action' AND next_action IS NOT NULL) OR ($5='finished' AND finished)
+      SELECT * FROM matched WHERE $5='all' OR ($5='action' AND next_action IS NOT NULL) OR ($5='finished' AND finished) OR ($5='claimed' AND intake_owner=$3)
       ORDER BY updated_at DESC,id
       LIMIT $7::int OFFSET (SELECT (least($6::numeric,pages)-1)::bigint*$7::int FROM paging)
     )
-    SELECT json_build_object('all',all_count,'action',action_count,'finished',finished_count) AS counts,
+    SELECT json_build_object('all',all_count,'action',action_count,'finished',finished_count) AS counts, claimed_count,
       least($6::numeric,pages)::int AS page, pages,
       COALESCE((SELECT json_agg(to_jsonb(s)-'finished' ORDER BY updated_at DESC,id) FROM selected s),'[]') AS items FROM paging`,
     [...identity, search, queue, page, pageSize],

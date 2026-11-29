@@ -58,6 +58,7 @@ export function IntakeForm({
 export function IntakeDetails({
   item,
   role,
+  user,
   busy,
   stage,
   next,
@@ -66,6 +67,7 @@ export function IntakeDetails({
 }: {
   item: Obj;
   role: string;
+  user: string;
   busy: boolean;
   stage: string;
   next?: string;
@@ -74,10 +76,19 @@ export function IntakeDetails({
 }) {
   const [outcome, choose] = useState('RECOMMEND');
   const intake = item.intake;
+  const claimedBy = item.intake_owner;
+  const isOwner = role === 'owner' && item.active;
+  const canHandle = isOwner && (!claimedBy || claimedBy === user);
+  const takingIntakes = item.stage.startsWith('INTAKE_');
   const evaluate =
-    role === 'owner' &&
-    ['INTAKE_REVIEW', 'INTAKE_DEFERRED'].includes(item.stage);
+    canHandle && ['INTAKE_REVIEW', 'INTAKE_DEFERRED'].includes(item.stage);
   const supplement = role === 'requester' && item.stage === 'INTAKE_SUPPLEMENT';
+  const recordNames: Record<string, string> = {
+    IntakeClaimed: '负责人认领',
+    IntakeReleased: '负责人释放',
+    IntakeSupplemented: '发起人补充',
+    IntakeHandedOff: '已提交立项请示',
+  };
   const steps: Record<string, string> = {
     INTAKE_REVIEW: '项目负责人评估影响和实施价值。',
     INTAKE_DEFERRED: '项目负责人可重新评估，已有意见保留。',
@@ -136,6 +147,31 @@ export function IntakeDetails({
           ? '办理已暂停，项目负责人核实后继续。'
           : (steps[item.stage] ?? next)}
       </p>
+      {takingIntakes && (
+        <div className="intakeClaim">
+          <div>
+            <small>需求办理人</small>
+            <strong>
+              {claimedBy === user
+                ? '我已认领'
+                : (claimedBy ?? '待项目负责人认领')}
+            </strong>
+          </div>
+          {canHandle && (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void act('intake-claim', {
+                  operation: claimedBy ? 'release' : 'claim',
+                })
+              }
+            >
+              {claimedBy ? '释放认领' : '认领需求'}
+            </button>
+          )}
+        </div>
+      )}
       <dl>
         <dt>发起人</dt>
         <dd>{intake.requester}</dd>
@@ -152,22 +188,22 @@ export function IntakeDetails({
       </dl>
       {!!item.updates?.length && (
         <>
-          <h3>评估与补充记录</h3>
+          <h3>需求办理记录</h3>
           <ol>
             {item.updates.map((u: Obj) => (
               <li key={u.version}>
                 <strong>
                   {u.kind === 'IntakeAssessed'
                     ? outcomes[u.detail.outcome]
-                    : u.kind === 'IntakeSupplemented'
-                      ? '发起人补充'
-                      : '已提交立项请示'}
+                    : recordNames[u.kind]}
                 </strong>
                 {' · '}
                 {u.actor}
                 {' · '}
                 {new Date(u.occurred_at).toLocaleString('zh-CN')}
-                <p>{u.detail.note ?? u.detail.goal}</p>
+                {(u.detail.note || u.detail.goal) && (
+                  <p>{u.detail.note ?? u.detail.goal}</p>
+                )}
               </li>
             ))}
           </ol>
@@ -204,7 +240,7 @@ export function IntakeDetails({
           <button disabled={busy}>{evaluate ? '登记评估' : '提交补充'}</button>
         </form>
       )}
-      {role === 'owner' && item.stage === 'INTAKE_PLANNING' && (
+      {canHandle && item.stage === 'INTAKE_PLANNING' && (
         <button disabled={busy} onClick={prepare}>
           编制立项方案
         </button>
