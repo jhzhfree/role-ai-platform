@@ -518,3 +518,11 @@ button:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px so
 @media (max-width:700px) {.ownerMetrics {grid-template-columns:repeat(2,minmax(0,1fr));}}
 
 .intakeTransfer {width:100%;min-width:0;}
+
+.responseMetrics .metric:last-child strong {font-size:clamp(1rem,2vw,1.5rem);}
+.responseRow > span:last-child {flex-shrink:0;font-size:.85rem;color:var(--ink);}
+.responseReport h2 {margin-bottom:4px;}
+@media(max-width:700px) {
+  .responseMetrics {grid-template-columns:1fr 1fr;}
+  .responseMetrics .metric:last-child {grid-column:1/-1;}
+}

@@ -1,3 +1,4 @@
+import { intakeResponses } from './intake-responses';
 import { caseDirectory } from './case-directory';
 import { approvalProgress } from './approval-progress';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -138,6 +139,8 @@ async function route(req: IncomingMessage): Promise<Reply> {
   if (method === 'GET' && path === '/v1/work-packs') return { body: packs };
   if (method === 'GET' && path === '/v1/me')
     return { body: { id: a.id, role: a.role, project: a.project, packs } };
+  if (method === 'GET' && path === '/v1/intake-responses')
+    return { body: await tx(a.tenant, db => intakeResponses(db, a, url.searchParams), true) };
   if (method === 'GET' && path === '/v1/intake-owners')
     return { body: localTransferTargets(a).map((id) => ({ id, name: id })) };
   if (method === 'GET' && path === '/v1/receipt-exceptions') {

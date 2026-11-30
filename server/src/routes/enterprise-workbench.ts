@@ -77,7 +77,7 @@ export function enterpriseWorkbench(access: Access) {
     }
     const asset = ["/", "/app.js", "/app.css"].includes(path);
     const api =
-      /^\/v1\/(?:me|intakes|receipt-exceptions|cases(?:\/[a-f0-9-]{36}(?:\/(?:start|analyses|plans|decisions|acceptances|cancellations|receipt-reviews|revocations|assessments|intake-claim|supplements|feedback|initiation|delivery|delivery-evidence|evidence|artifacts\/[a-f0-9-]{36}))?)?)$/.test(
+      /^\/v1\/(?:me|intakes|intake-responses|receipt-exceptions|cases(?:\/[a-f0-9-]{36}(?:\/(?:start|analyses|plans|decisions|acceptances|cancellations|receipt-reviews|revocations|assessments|intake-claim|supplements|feedback|initiation|delivery|delivery-evidence|evidence|artifacts\/[a-f0-9-]{36}))?)?)$/.test(
         path,
       );
     if (!(asset || api) || !["GET", "POST"].includes(req.method))

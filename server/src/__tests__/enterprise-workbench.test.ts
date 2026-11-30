@@ -198,6 +198,15 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
       expect((await assess(peer, "RECOMMEND")).status).toBe(409);
       const supplement = await assess(winner, "SUPPLEMENT");
       expect(supplement.status).toBe(202);
+      const responses = prefix + "/v1/intake-responses?group=answered";
+      expect((await request(app).get(responses)).status).toBe(403);
+      const report = await request(app)
+        .get(responses)
+        .set("x-fixture-user", winner);
+      expect(report.status).toBe(200);
+      expect(
+        report.body.items.map((item: { id: string }) => item.id),
+      ).toContain(response.body.case_id);
       v = supplement.body.version;
       expect((await list(winner, "claimed")).body.items).toHaveLength(1);
       expect((await list(winner, "action")).body.items).toHaveLength(0);

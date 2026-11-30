@@ -144,3 +144,11 @@ node scripts/message-card.mjs url https://work.example.com/ACME/enterprise home
 新消息渠道可从 `shared/entry.mjs` 调用 `entryUrl`，再按渠道格式封装。链接仅携带目标参数。默认模板不包含业务正文、访问令牌或 Webhook 密钥。公司登录回跳策略和手机 WebView 登录兼容性需在客户域名下联调。
 
 二维码依赖为 MIT 许可的 `qrcode-generator@2.0.4`，发布源码提交为 `83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8`。npm 归档及校验值记录在 `package-lock.json`。[上游源码](https://github.com/kazuhikoarase/qrcode-generator/tree/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8)
+
+## 项目负责人查看需求首次响应
+
+从「办理概览」打开「需求首次响应」，可查看当前项目待首次答复数、已首次答复数和首次答复耗时中位数。待答复列表优先显示等待最久的需求及当前办理人。切换到已答复可查看提交时间、首次答复时间和用时。点击任一行可打开原单。点击「刷新」更新等待时长和统计结果。
+
+计时从员工提交时的 `CaseCreated` 开始，到第一条 `IntakeAssessed` 为止。要求补充、暂缓、拒绝和建议立项均算答复。认领和转交沿用原提交时间，后续再次评估沿用第一次的答复时间。答复前已取消的需求从等待列表移出，答复后关闭的需求保留在已答复样本中。耗时采用自然时间，中位数只使用已答复样本，没有样本时显示「—」。
+
+`GET /v1/intake-responses` 需要当前项目的负责人身份。`group` 默认为 `pending`，可切换为 `answered`。`page` 从 1 开始，每页 12 单，超过末页时返回末页。返回的 `as_of`、汇总值和当页明细取自同一次查询。

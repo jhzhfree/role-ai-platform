@@ -1,6 +1,7 @@
 """Verify the applicant and project owner handoff in separate Chromium sessions."""
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,6 +32,7 @@ with sync_playwright() as pw:
         return page
 
     applicant = login("REQUESTER_TOKEN")
+    expect(applicant.get_by_role("button", name="需求首次响应")).to_have_count(0)
     applicant.get_by_role("button", name="发起需求").click()
     applicant.get_by_label("遇到什么问题").fill(problem)
     applicant.get_by_label("影响哪些人或业务").fill("财务复核")
@@ -114,5 +116,18 @@ with sync_playwright() as pw:
         expect(timeline.get_by_text("已提交 OA 请示", exact=True)).to_be_hidden()
         timeline.locator("summary").click()
         expect(timeline.get_by_text("已提交 OA 请示", exact=True)).to_be_visible()
-    print("三身份浏览器转交、办理与立项记录通过", case_id)
+    owner.get_by_role("button", name="返回办理概览").click()
+    owner.get_by_role("button", name="需求首次响应").click()
+    expect(owner.get_by_role("heading", name="等待最久的需求")).to_be_visible()
+    owner.set_viewport_size({"width":390, "height":844})
+    owner.get_by_role("button", name=re.compile("^已首次答复")).click()
+    row = owner.locator(".responseRow").filter(has_text=problem)
+    expect(row).to_contain_text("首次答复于")
+    expect(row).to_contain_text("用时")
+    assert owner.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if preview:
+        owner.screenshot(path=str(Path(preview) / "手机端-需求首次响应.png"))
+    row.click()
+    expect(owner.locator("article")).to_contain_text(problem)
+    print("三身份浏览器转交、办理、立项记录与手机首次答复报表通过", case_id)
     browser.close()

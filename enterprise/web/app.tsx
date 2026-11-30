@@ -1,3 +1,4 @@
+import { IntakeResponses } from './intake-responses';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
@@ -556,6 +557,12 @@ function App() {
                 err('');
               }}
             />
+          ) : form === 'responses' && me.role === 'owner' ? (
+            <IntakeResponses
+              load={get}
+              open={openCase}
+              back={() => resetView(false)}
+            />
           ) : form === 'intake' ? (
             <IntakeForm
               key={intakeIssue}
@@ -903,6 +910,7 @@ function App() {
             <p role="status">{error ? '无法打开此案件。' : '正在读取案件…'}</p>
           ) : (
             <Overview
+              responses={() => show('responses')}
               directory={directory}
               search={filter.trim()}
               turn={setPage}

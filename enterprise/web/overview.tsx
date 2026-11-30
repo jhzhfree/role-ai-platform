@@ -55,6 +55,7 @@ export function Overview({
   open,
   filter,
   change,
+  responses,
   loading,
 }: {
   directory: Directory | null;
@@ -65,6 +66,7 @@ export function Overview({
   open: (id: string) => void;
   filter: QueueFilter;
   change: (filter: QueueFilter) => void;
+  responses: () => void;
   loading: boolean;
 }) {
   const filtered = directory?.items ?? [];
@@ -81,7 +83,14 @@ export function Overview({
   return (
     <div className="overview">
       <div className="overviewHead">
-        <h1>办理概览</h1>
+        <div className="sectionTitle">
+          <h1>办理概览</h1>
+          {role === 'owner' && (
+            <button className="secondary" onClick={responses}>
+              需求首次响应
+            </button>
+          )}
+        </div>
         <p>
           {search
             ? '搜索「' + search + '」的可见案件'
