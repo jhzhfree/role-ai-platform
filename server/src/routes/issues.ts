@@ -20757,6 +20757,26 @@ export function issueRoutes(
   });
 
   router.use(enterpriseWorkbench({
+    eligibleOwners: async (projectId, companyId, candidates) => {
+      if (!candidates.length) return [];
+      const members = await db.select({
+        id: authUsers.id, name: authUsers.name, companyId: companyMemberships.companyId,
+        status: companyMemberships.status, membershipRole: companyMemberships.membershipRole,
+      }).from(companyMemberships)
+        .innerJoin(authUsers, eq(authUsers.id, companyMemberships.principalId))
+        .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.status, "active"),
+          eq(companyMemberships.principalType, "user"), inArray(authUsers.id, candidates)))
+        .orderBy(authUsers.name, authUsers.id);
+      const eligible = [];
+      for (const member of members) {
+        const result = await access.decide({
+          actor: { type: "board", source: "session", userId: member.id, companyIds: [companyId], memberships: [member] },
+          action: "project:read", resource: { type: "project", companyId, projectId },
+        });
+        if (result.allowed) eligible.push({ id: member.id, name: member.name || member.id });
+      }
+      return eligible;
+    },
     project: async (req, id, companyId) => {
       const project = await projectsSvc.getById(id);
       return !!project && project.companyId === companyId && await canActorReadProject(req, project);

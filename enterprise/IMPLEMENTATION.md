@@ -118,9 +118,11 @@ bash scripts/operations.sh report
 
 评估到提交立项期间，项目负责人可在需求详情点击「认领需求」。未认领的单据可直接办理，已认领的单据由认领人评估和提交立项。其他负责人仍能在全部记录里查看该单。发起人能看到办理人，并在收到要求后补充材料。等待补充、暂缓和编制方案期间都保留原认领人。负责人首页的「我认领的需求」包含这些等待中的单据。
 
-本人点击「释放认领」后，其他项目负责人即可接手。提交立项、评估拒绝或取消案件时结束本次认领，历史保留经办账号与时间。项目原有取消权限继续生效。此版通过当前账号标识显示办理人。
+需要指定下一位办理人时，当前认领人点击「转交给同事」，选择接收负责人并确认。成功后，需求从原办理人的认领队列移到接收人的认领队列。评估、补充或编制方案的现有阶段及材料继续沿用。员工可在需求详情查看当前办理人，办理记录会保留交出人、接收账号和登记时间。若尚未决定交给谁，本人点击「释放认领」即可退回项目共享队列。提交立项、评估拒绝或取消案件时结束本次认领，历史保留经办账号与时间。项目原有取消权限继续生效。办理记录使用稳定账号标识。Paperclip 的接收列表同时展示姓名和账号，并在提交时重新核对公司有效成员身份、项目读取权限和负责人岗位。独立 OIDC 部署读取本项目的岗位映射。本地模拟环境执行初始化脚本后有两个负责人，可使用 `SECOND_OWNER_TOKEN` 登录第二个账号。
 
-`POST /v1/cases/{id}/intake-claim` 接受 `{"operation":"claim"}` 或 `{"operation":"release"}`，办理人取自会话。请求沿用 `If-Match` 和 `Idempotency-Key`。负责人使用 `queue=claimed` 查询自己的认领。目录响应的 `claimed_count` 给出匹配搜索条件的本人认领总数。案件打开后提交操作，服务端再校验角色、版本及授权。`GET /v1/cases?view=workbench` 支持 `queue=all|action|finished|claimed`、从 1 开始的 `page`、字面搜索词 `q`。响应含当前页 `items`、三项 `counts`、`page` 和 `pages`。无搜索结果时返回空的第 1 页。既有调用方可继续通过 `GET /v1/cases` 读取最近 200 单的数组。
+负责人通过 `GET /v1/intake-owners` 读取该项目可转交的其他负责人，每条包含 `id` 和 `name`。
+
+`POST /v1/cases/{id}/intake-claim` 接受 `{"operation":"claim"}`、`{"operation":"release"}` 或 `{"operation":"transfer","to":"<接收账号>"}`，办理人取自会话。请求沿用 `If-Match` 和 `Idempotency-Key`。负责人使用 `queue=claimed` 查询自己的认领。目录响应的 `claimed_count` 给出匹配搜索条件的本人认领总数。案件打开后提交操作，服务端再校验角色、版本及授权。`GET /v1/cases?view=workbench` 支持 `queue=all|action|finished|claimed`、从 1 开始的 `page`、字面搜索词 `q`。响应含当前页 `items`、三项 `counts`、`page` 和 `pages`。无搜索结果时返回空的第 1 页。既有调用方可继续通过 `GET /v1/cases` 读取最近 200 单的数组。
 
 正式部署使用手机可访问的 HTTPS Paperclip 公司地址，例如 `https://work.example.com/ACME/enterprise`。接收人使用自己的 Paperclip 账号登录，项目和角色校验由服务端执行。独立部署可使用相同查询参数并按该部署的身份方式登录。本机回环地址用于调试，页面会提示切换企业域名。二维码在浏览器本地生成。
 

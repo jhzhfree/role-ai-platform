@@ -23,6 +23,7 @@ export type Row = {
   updated_at: Date;
 };
 export type Actor = {
+  transfer?: { case_id: string; to: string };
   id: string;
   role: 'owner' | 'requester' | 'finance' | 'node' | 'connector' | 'artifact';
   project: string;
@@ -150,7 +151,13 @@ export async function identify(req: IncomingMessage): Promise<Actor> {
       403,
       'BOARD_GRANT_EXPIRED',
     );
-    return { id: 'paperclip/' + grant.sub, role: grant.role, tenant, project };
+    return {
+      id: 'paperclip/' + grant.sub,
+      role: grant.role,
+      tenant,
+      project,
+      transfer: grant.transfer,
+    };
   }
   if (
     !['oidc', 'paperclip'].includes(process.env.AUTH_MODE ?? '') &&
@@ -160,6 +167,7 @@ export async function identify(req: IncomingMessage): Promise<Actor> {
     return { id: 'pilot-requester', role: 'requester', project, tenant };
   const identities = [
     ['OWNER_TOKEN', 'project-owner', 'owner', project],
+    ['SECOND_OWNER_TOKEN', 'project-deputy', 'owner', project],
     ['FINANCE_TOKEN', 'finance-reviewer', 'finance', project],
     ['OTHER_PROJECT_TOKEN', 'other-owner', 'owner', 'pilot-other'],
     ['ARTIFACT_TOKEN', 'draft-artifact-reader', 'artifact', project],
@@ -172,6 +180,7 @@ export async function identify(req: IncomingMessage): Promise<Actor> {
         ['oidc', 'paperclip'].includes(process.env.AUTH_MODE ?? '') &&
         (role === 'owner' || role === 'finance')
       ) &&
+      (key !== 'SECOND_OWNER_TOKEN' || !!process.env[key]) &&
       equal(token, env(key))
     )
       return { id, role, project: p, tenant };

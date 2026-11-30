@@ -12,6 +12,7 @@ if (!existsSync('.env')) {
     'DB_ADMIN_PASSWORD',
     'DB_PASSWORD',
     'OWNER_TOKEN',
+    'SECOND_OWNER_TOKEN',
     'REQUESTER_TOKEN',
     'FINANCE_TOKEN',
     'NODE_TOKEN',
@@ -44,9 +45,13 @@ if (!existsSync('.env')) {
   );
 }
 
-if (!/^REQUESTER_TOKEN=.+$/m.test(readFileSync('.env', 'utf8'))) {
-  appendFileSync(
-    '.env',
-    '\nREQUESTER_TOKEN=' + randomBytes(32).toString('hex') + '\n',
-  );
+for (const name of ['REQUESTER_TOKEN', 'SECOND_OWNER_TOKEN']) {
+  if (
+    !new RegExp('^' + name + '=.+$', 'm').test(readFileSync('.env', 'utf8'))
+  ) {
+    appendFileSync(
+      '.env',
+      '\n' + name + '=' + randomBytes(32).toString('hex') + '\n',
+    );
+  }
 }

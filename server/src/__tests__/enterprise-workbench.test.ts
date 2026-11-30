@@ -35,6 +35,7 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
         bob: "requester",
         lead: "owner",
         deputy: "owner",
+        outside: "owner",
       }),
     };
     for (const [k, v] of Object.entries(setup)) vi.stubEnv(k, v);
@@ -80,10 +81,15 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
           };
           next();
         });
+      const members = new Set(["alice", "bob", "lead", "deputy"]);
       app.use(
         "/api",
         enterpriseWorkbench({
-          project: async () => true,
+          project: async (req) => members.has(req.actor.userId ?? ""),
+          eligibleOwners: async (_project, _company, candidates) =>
+            candidates
+              .filter((id) => members.has(id))
+              .map((id) => ({ id, name: "成员 " + id })),
           source: async (req, id) =>
             req.actor.userId === "alice" && id === issue.id ? issue : null,
         }),
@@ -227,6 +233,56 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
         "paperclip/" + winner,
         "paperclip/" + peer,
       ]);
+      const ownerList = (user: string) =>
+        request(app)
+          .get(prefix + "/v1/intake-owners")
+          .set("x-fixture-user", user);
+      expect((await ownerList(peer)).body).toEqual([
+        { id: "paperclip/" + winner, name: "成员 " + winner },
+      ]);
+      expect((await ownerList("bob")).status).toBe(403);
+      const transfer = (sender: string, to: string, key = randomUUID()) =>
+        write(
+          sender,
+          "intake-claim",
+          planning.body.version,
+          { operation: "transfer", to: "paperclip/" + to },
+          key,
+        );
+      for (const target of [peer, "bob", "outside"])
+        expect((await transfer(peer, target)).body.code).toBe(
+          "TRANSFER_TARGET_UNAVAILABLE",
+        );
+      members.delete(winner);
+      expect((await transfer(peer, winner)).body.code).toBe(
+        "TRANSFER_TARGET_UNAVAILABLE",
+      );
+      expect((await ownerList(peer)).body).toEqual([]);
+      members.add(winner);
+      expect((await transfer(winner, peer)).body.code).toBe(
+        "INTAKE_CLAIM_REQUIRED",
+      );
+      const transferKey = randomUUID();
+      const moved = await transfer(peer, winner, transferKey);
+      expect(moved.status).toBe(202);
+      expect((await transfer(peer, winner, transferKey)).body).toEqual(
+        moved.body,
+      );
+      const after = (await request(app).get(path)).body;
+      expect(after.intake_owner).toBe("paperclip/" + winner);
+      expect(after.stage).toBe("INTAKE_PLANNING");
+      expect(
+        after.updates.filter(
+          (u: { kind: string }) => u.kind === "IntakeTransferred",
+        ),
+      ).toMatchObject([
+        { actor: "paperclip/" + peer, detail: { to: "paperclip/" + winner } },
+      ]);
+      expect((await list(peer, "claimed")).body.claimed_count).toBe(0);
+      expect((await list(winner, "claimed")).body.claimed_count).toBe(1);
+      expect(
+        (await write(peer, "initiation", after.version, {})).body.code,
+      ).toBe("INTAKE_ALREADY_CLAIMED");
       issue.title = "修改后的任务标题";
       expect((await submit()).body.case_id).toBe(response.body.case_id);
       expect(

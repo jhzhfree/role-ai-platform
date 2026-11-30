@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { states } from './delivery';
+type TransferTarget = { id: string; name: string };
 type Obj = Record<string, any>;
 
 export const intakeStages: Record<string, string> = {
@@ -64,6 +65,7 @@ export function IntakeDetails({
   next,
   act,
   prepare,
+  loadOwners,
 }: {
   item: Obj;
   role: string;
@@ -73,8 +75,25 @@ export function IntakeDetails({
   next?: string;
   act: (op: string, b: Obj) => Promise<void>;
   prepare: () => void;
+  loadOwners: () => Promise<TransferTarget[]>;
 }) {
   const [outcome, choose] = useState('RECOMMEND');
+  const [targets, setTargets] = useState<TransferTarget[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  async function openTransfer() {
+    setLoading(true);
+    setLoadError('');
+    try {
+      setTargets(await loadOwners());
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : '读取负责人失败，请重试。',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
   const intake = item.intake;
   const claimedBy = item.intake_owner;
   const isOwner = role === 'owner' && item.active;
@@ -86,6 +105,7 @@ export function IntakeDetails({
   const recordNames: Record<string, string> = {
     IntakeClaimed: '负责人认领',
     IntakeReleased: '负责人释放',
+    IntakeTransferred: '转交需求',
     IntakeSupplemented: '发起人补充',
     IntakeHandedOff: '已提交立项请示',
   };
@@ -170,6 +190,59 @@ export function IntakeDetails({
               {claimedBy ? '释放认领' : '认领需求'}
             </button>
           )}
+          {isOwner &&
+            claimedBy === user &&
+            (targets === null ? (
+              <button
+                className="secondary"
+                disabled={busy || loading}
+                onClick={() => void openTransfer()}
+              >
+                {loading ? '正在读取负责人…' : '转交给同事'}
+              </button>
+            ) : (
+              <form
+                className="intakeTransfer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const to = new FormData(e.currentTarget).get('to');
+                  if (to)
+                    void act('intake-claim', { operation: 'transfer', to });
+                }}
+              >
+                {targets.length ? (
+                  <label>
+                    接收负责人
+                    <select name="to" required defaultValue="">
+                      <option value="" disabled>
+                        选择接收人
+                      </option>
+                      {targets.map(({ id, name }) => (
+                        <option key={id} value={id}>
+                          {name === id ? id : name + ' · ' + id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <p role="status">当前项目没有其他可接收的负责人。</p>
+                )}
+                <div className="controls">
+                  {targets.length > 0 && (
+                    <button disabled={busy}>确认转交</button>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => setTargets(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </form>
+            ))}
+          {loadError && <p role="alert">{loadError}</p>}
         </div>
       )}
       <dl>
@@ -201,6 +274,9 @@ export function IntakeDetails({
                 {u.actor}
                 {' · '}
                 {new Date(u.occurred_at).toLocaleString('zh-CN')}
+                {u.kind === 'IntakeTransferred' && (
+                  <p>接收人 · {u.detail.to}</p>
+                )}
                 {(u.detail.note || u.detail.goal) && (
                   <p>{u.detail.note ?? u.detail.goal}</p>
                 )}

@@ -2,6 +2,8 @@ import type { PoolClient } from 'pg';
 import {
   check,
   event,
+  env,
+  project,
   receiptView,
   str,
   uuid,
@@ -70,6 +72,24 @@ const outcomes: Record<string, string> = {
   REJECT: 'CANCELED',
   RECOMMEND: 'INTAKE_PLANNING',
 };
+export function localTransferTargets(actor: Actor): string[] {
+  check(
+    actor.role === 'owner' && actor.project === project,
+    403,
+    'OWNER_REQUIRED',
+  );
+  if (process.env.AUTH_MODE === 'paperclip') return [];
+  const owners =
+    process.env.AUTH_MODE === 'oidc'
+      ? Object.entries(JSON.parse(env('OIDC_SUBJECT_ROLES')))
+          .filter(([, role]) => role === 'owner')
+          .map(([id]) => 'oidc/' + id)
+      : [
+          'project-owner',
+          ...(process.env.SECOND_OWNER_TOKEN ? ['project-deputy'] : []),
+        ];
+  return owners.filter((id) => id !== actor.id).sort();
+}
 export async function intakeCommand(
   db: PoolClient,
   c: Row,
@@ -84,7 +104,7 @@ export async function intakeCommand(
     check(actor.role === 'owner', 403, 'OWNER_REQUIRED');
     check(c.stage.startsWith('INTAKE_'), 409, 'INTAKE_NOT_READY');
     check(
-      ['claim', 'release'].includes(b.operation),
+      ['claim', 'release', 'transfer'].includes(b.operation),
       400,
       'INVALID_CLAIM_OPERATION',
     );
@@ -94,6 +114,16 @@ export async function intakeCommand(
         c.data.intake_owner = actor.id;
         await event(db, c, 'IntakeClaimed', actor.id);
       }
+    } else if (b.operation === 'transfer') {
+      check(assignee === actor.id, 409, 'INTAKE_CLAIM_REQUIRED');
+      const to = str(b.to, 'TRANSFER_TARGET', 500);
+      const eligible =
+        process.env.AUTH_MODE === 'paperclip'
+          ? actor.transfer?.case_id === c.id && actor.transfer.to === to
+          : localTransferTargets(actor).includes(to);
+      check(eligible && to !== actor.id, 409, 'TRANSFER_TARGET_UNAVAILABLE');
+      c.data.intake_owner = to;
+      await event(db, c, 'IntakeTransferred', actor.id, { to });
     } else {
       check(assignee === actor.id, 409, 'INTAKE_CLAIM_REQUIRED');
       delete c.data.intake_owner;
@@ -173,7 +203,7 @@ export async function intakeCommand(
 // Deliberately return only applicant-visible business progress.
 export async function intakeView(db: PoolClient, c: Row) {
   const { rows: updates } = await db.query(
-    "SELECT version,kind,actor,detail,occurred_at FROM history WHERE case_id=$1 AND kind IN ('IntakeAssessed','IntakeSupplemented','IntakeHandedOff','IntakeClaimed','IntakeReleased') ORDER BY version",
+    "SELECT version,kind,actor,detail,occurred_at FROM history WHERE case_id=$1 AND kind IN ('IntakeAssessed','IntakeSupplemented','IntakeHandedOff','IntakeClaimed','IntakeReleased','IntakeTransferred') ORDER BY version",
     [c.id],
   );
   return {

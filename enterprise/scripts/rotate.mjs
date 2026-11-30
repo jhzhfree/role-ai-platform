@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 const allowed = [
   'OWNER_TOKEN',
+  'SECOND_OWNER_TOKEN',
   'REQUESTER_TOKEN',
   'FINANCE_TOKEN',
   'OTHER_PROJECT_TOKEN',

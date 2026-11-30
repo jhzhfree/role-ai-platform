@@ -516,3 +516,5 @@ button:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px so
 .intakeClaim {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;border-block:1px solid var(--border);padding:12px 0;}
 .intakeClaim strong,.intakeClaim small {display:block;overflow-wrap:anywhere;}
 @media (max-width:700px) {.ownerMetrics {grid-template-columns:repeat(2,minmax(0,1fr));}}
+
+.intakeTransfer {width:100%;min-width:0;}

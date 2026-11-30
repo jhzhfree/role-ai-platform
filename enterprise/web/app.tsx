@@ -138,6 +138,8 @@ async function request(path: string, init: RequestInit = {}) {
                 '交付证据与冻结要求不一致，请核对后退回返工或修订方案。',
               CANDIDATE_CHANGED: '候选证据已更新，请核对新版本并重新填写意见。',
               RECEIPT_NO_LONGER_PENDING: '该动作已有新结果，请刷新案件。',
+              TRANSFER_TARGET_UNAVAILABLE:
+                '接收人目前无法办理本项目需求，请重新选择。',
               INTAKE_ALREADY_CLAIMED:
                 '这笔需求已由其他负责人认领，请查看当前办理人。',
               INTAKE_CLAIM_REQUIRED: '只有当前认领人可以释放这笔需求。',
@@ -344,6 +346,7 @@ function App() {
       item={chosen}
       role={me.role}
       user={me.id}
+      loadOwners={() => get('/v1/intake-owners')}
       busy={busy}
       stage={stage(chosen)}
       next={nextTask(chosen)}

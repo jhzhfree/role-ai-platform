@@ -9,6 +9,11 @@ interface SourceIssue {
   description: string | null;
 }
 interface Access {
+  eligibleOwners(
+    projectId: string,
+    companyId: string,
+    candidates: string[],
+  ): Promise<{ id: string; name: string }[]>;
   project(req: Request, id: string, companyId: string): Promise<boolean>;
   source(
     req: Request,
@@ -47,6 +52,29 @@ export function enterpriseWorkbench(access: Access) {
     if (!["requester", "owner", "finance"].includes(role))
       return res.status(403).json({ error: "尚未分配企业岗位" });
     const path = req.path;
+    const isTransfer =
+      req.method === "POST" &&
+      /^\/v1\/cases\/[a-f0-9-]{36}\/intake-claim$/.test(path) &&
+      req.body?.operation === "transfer";
+    const isDirectory = req.method === "GET" && path === "/v1/intake-owners";
+    let transfer;
+    if (isDirectory || isTransfer) {
+      if (role !== "owner") return res.sendStatus(403);
+      if (isTransfer && req.get("x-enterprise-request") !== "workbench")
+        return res.sendStatus(403);
+      const candidates = Object.keys(roles).filter(
+        (id) =>
+          id !== user &&
+          roles[id] === "owner" &&
+          (!isTransfer || "paperclip/" + id === req.body.to),
+      );
+      const owners = (
+        await access.eligibleOwners(project, companyId, candidates)
+      ).map(({ id, name }) => ({ id: "paperclip/" + id, name }));
+      if (isDirectory) return res.set("cache-control", "no-store").json(owners);
+      if (owners.some((owner) => owner.id === req.body.to))
+        transfer = { case_id: path.split("/")[3], to: req.body.to };
+    }
     const asset = ["/", "/app.js", "/app.css"].includes(path);
     const api =
       /^\/v1\/(?:me|intakes|receipt-exceptions|cases(?:\/[a-f0-9-]{36}(?:\/(?:start|analyses|plans|decisions|acceptances|cancellations|receipt-reviews|revocations|assessments|intake-claim|supplements|feedback|initiation|delivery|delivery-evidence|evidence|artifacts\/[a-f0-9-]{36}))?)?)$/.test(
@@ -74,6 +102,7 @@ export function enterpriseWorkbench(access: Access) {
         role,
         project,
         company: companyId,
+        transfer,
         exp: Math.floor(Date.now() / 1000) + 30,
       }),
     ).toString("base64url");
