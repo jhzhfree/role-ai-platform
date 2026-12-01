@@ -222,14 +222,45 @@ test('项目已落单但响应丢失时对账；退回后重做 CI；证据关�
     ).status,
     409,
   );
+  for (const [fields, code] of [
+    [{ rework_reason: 'UNKNOWN' }, 'INVALID_REWORK_REASON'],
+    [{ criterion_id: 'outside' }, 'INVALID_REWORK_CRITERION'],
+    [{ outcome: 'ACCEPTED', rework_reason: 'OTHER' }, 'INVALID_REWORK_REASON'],
+  ]) {
+    const invalid = await call('/v1/cases/' + id + '/acceptances', {
+      version: c.version,
+      body: {
+        outcome: 'RETURNED',
+        comment: '核对候选',
+        evidence_bundle_digest: first,
+        ...fields,
+      },
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.data.code, code);
+  }
+  const returnedCommit = c.draft.commit;
   await change(id, 'acceptances', {
     outcome: 'RETURNED',
     comment: '更新交付文案',
+    rework_reason: 'IMPLEMENTATION',
     evidence_bundle_digest: first,
   });
   await until(id, (c) => c.task && !c.task.completed);
   await submitPatch(patch.replace('approved change', 'revised change'), id);
   c = await waitStage(id, 'AWAITING_ACCEPTANCE');
+  const returned = c.history.filter((h) => h.kind === 'HumanAcceptance');
+  assert.equal(returned.length, 1);
+  assert.deepEqual(
+    [
+      returned[0].detail.rework_reason,
+      returned[0].detail.digest,
+      returned[0].detail.commit,
+      returned[0].detail.round,
+      returned[0].detail.plan_revision,
+    ],
+    ['IMPLEMENTATION', first, returnedCommit, 1, 1],
+  );
   assert.notEqual(c.candidate.digest, first);
   assert.equal(c.draft.commit, c.ci.commit);
   const artifact = '/v1/cases/' + id + '/artifacts/' + c.artifact.id;

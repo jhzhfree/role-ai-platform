@@ -1,3 +1,4 @@
+import { isReworkReason } from './rework-reasons';
 import { changeReview } from './change-review';
 import { caseReviews } from './receipt-reviews';
 import type { PoolClient } from 'pg';
@@ -178,12 +179,42 @@ export async function accept(db: PoolClient, c: Row, a: Actor, b: Data) {
     400,
     'INVALID_OUTCOME',
   );
+  const softwareReturn = b.outcome === 'RETURNED' && c.pack === CHANGE;
+  if (b.rework_reason !== undefined)
+    check(
+      softwareReturn && isReworkReason(b.rework_reason),
+      400,
+      'INVALID_REWORK_REASON',
+    );
+  if (b.criterion_id !== undefined)
+    check(
+      softwareReturn &&
+        typeof b.criterion_id === 'string' &&
+        evidence.bundle.plan.criteria?.some(
+          (criterion: Data) => criterion.id === b.criterion_id,
+        ),
+      400,
+      'INVALID_REWORK_CRITERION',
+    );
   const record = {
     outcome: b.outcome,
     by: a.id,
     comment: str(b.comment, 'COMMENT'),
     at: new Date().toISOString(),
     digest: evidence.digest,
+    ...(softwareReturn
+      ? {
+          plan_revision: c.revision,
+          round: c.data.round,
+          commit: evidence.bundle.draft?.commit,
+          ...(b.rework_reason === undefined
+            ? {}
+            : { rework_reason: b.rework_reason }),
+          ...(b.criterion_id === undefined
+            ? {}
+            : { criterion_id: b.criterion_id }),
+        }
+      : {}),
   };
   if (b.outcome === 'RETURNED') {
     if (c.pack === CHANGE) {

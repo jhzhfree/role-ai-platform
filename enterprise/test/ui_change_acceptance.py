@@ -20,9 +20,15 @@ def pilot(code, *args):
 
 
 first = pilot("""
-const c=await ok('/v1/cases',{body:await sampleChange()});
+const input=await sampleChange();
+input.plan.checks.push('message.single-line');
+input.plan.criteria=[{id:'REQ-1',owner:'实施',acceptance:'提交提示清晰',check:'message.single-line'}];
+const c=await ok('/v1/cases',{body:input});
 await change(c.case_id,'start',{});await requestDecision(c.case_id);await approve(c.case_id);
-await until(c.case_id,v=>v.task&&!v.task.completed);await submitPatch(patch,c.case_id);
+const initial=(await until(c.case_id,v=>v.task&&!v.task.completed)).task;
+await submitPatch(patch.replace('@@ -1 +1 @@','@@ -1 +1,2 @@').replace('+approved change','+first\\n+second'),c.case_id);
+await until(c.case_id,v=>v.task && v.task.id!==initial.id);
+await submitPatch(patch,c.case_id);
 console.log(JSON.stringify(await until(c.case_id,v=>v.candidate)));
 """)
 detail = base + "/v1/cases/" + first["case_id"]
@@ -49,9 +55,24 @@ with sync_playwright() as pw:
     with page.expect_response(lambda r: r.url == detail):
         page.wait_for_timeout(3300)
     expect(note).to_have_value("仅适用于首版")
+    peer = browser.new_page()
+    peer.goto(base)
+    peer.get_by_label("员工令牌").fill(settings["SECOND_OWNER_TOKEN"])
+    peer.get_by_role("button", name="进入工作台").click()
+    peer.locator("aside .item").filter(has_text=first["source_id"]).click()
+    peer.get_by_label("验收意见").fill("示例中没有说明空提示的处理")
+    expect(peer.get_by_role("button",name="退回返工")).to_be_disabled()
+    peer.get_by_label("返工原因").select_option("UNCLEAR_CRITERION")
+    peer.get_by_label("关联需求条目").select_option("REQ-1")
+    peer.get_by_role("button",name="退回返工").click()
+    log = peer.get_by_role("region",name="返工记录")
+    expect(log).to_contain_text("验收条件不清")
+    expect(log).to_contain_text("关联条目 REQ-1")
+    expect(log).to_contain_text("独立测试退回 · 第 1 轮")
+    expect(log).to_contain_text("message.single-line")
+    peer.close()
     second = pilot("""
-    const id=process.argv[1], c=await read(id);
-    await change(id,'acceptances',{outcome:'RETURNED',comment:'二次复核',evidence_bundle_digest:c.candidate.digest});
+    const id=process.argv[1];
     await until(id,v=>v.task&&!v.task.completed);await submitPatch(patch.replace('approved change','replacement'),id);
     console.log(JSON.stringify(await until(id,v=>v.candidate)));
     """, first["case_id"])
@@ -68,6 +89,17 @@ with sync_playwright() as pw:
     final = json.loads(Path(dl.value.path()).read_text())
     assert final["candidate"]["digest"] == second["candidate"]["digest"]
     assert final["acceptance"]["comment"] == "已核对修订提交和全部冻结检查项"
+    log = page.get_by_role("region", name="返工记录")
+    expect(log).to_contain_text("负责人验收退回 · 第 2 轮")
+    expect(log).to_contain_text(first["draft"]["commit"])
+    log.get_by_text("退回的候选摘要").click()
+    expect(log).to_contain_text(first["candidate"]["digest"])
+    page.set_viewport_size({"width":390,"height":844})
+    log.scroll_into_view_if_needed()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if preview := os.getenv("PREVIEW_DIR"):
+        Path(preview).mkdir(parents=True, exist_ok=True)
+        log.screenshot(path=str(Path(preview) / "手机端-返工记录.png"))
     assert not errors, errors
     print("浏览器完成两版候选交付核对与签收", first["source_id"])
     browser.close()

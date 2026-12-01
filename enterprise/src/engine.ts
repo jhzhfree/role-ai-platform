@@ -540,6 +540,7 @@ export async function advance(
         await hold(db, c, 'CI 证明与冻结测试集或指定提交不一致');
         return;
       }
+      const testedRound = c.data.round;
       if (r.status === 'PASSED' && checks.every((c) => c.result === 'PASSED')) {
         c.data.ci = r;
         c.stage = 'AWAITING_ACCEPTANCE';
@@ -549,6 +550,8 @@ export async function advance(
       }
       await event(db, c, 'IndependentCIObserved', worker, {
         result: r,
+        plan_revision: c.revision,
+        round: testedRound,
         outcome: c.stage === 'AWAITING_ACCEPTANCE' ? 'PASSED' : 'REWORK',
       });
     });

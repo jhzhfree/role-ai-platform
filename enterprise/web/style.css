@@ -526,3 +526,6 @@ button:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px so
 @media(max-width:700px) {
   .responseMetrics {grid-template-columns:1fr 1fr;}
 }
+
+.reworkHistory > div {border-top:1px solid var(--border);padding:10px 0;overflow-wrap:anywhere;}
+.reworkHistory h3,.reworkHistory p {margin:6px 0;}

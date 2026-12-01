@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { isReworkReason, reworkReasons } from '../src/rework-reasons';
 type Data = Record<string, any>;
 const resultNames: Record<string, string> = {
   PASSED: '通过',
@@ -164,16 +165,91 @@ export function ChangeEvidence({ item }: { item: Data }) {
     </section>
   );
 }
+export function ReworkHistory({ history }: { history: Data[] }) {
+  const returns = history
+    .filter(
+      (h) =>
+        (h.kind === 'HumanAcceptance' && h.detail?.outcome === 'RETURNED') ||
+        (h.kind === 'IndependentCIObserved' && h.detail?.outcome === 'REWORK'),
+    )
+    .reverse();
+  if (!returns.length) return null;
+  return (
+    <section className="reworkHistory" aria-label="返工记录">
+      <h2>返工记录（{returns.length}）</h2>
+      {returns.map(({ version, kind, detail, actor, occurred_at }) => {
+        const reason: unknown = detail.rework_reason;
+        const ci = kind === 'IndependentCIObserved';
+        const commit = ci ? detail.result?.commit : detail.commit;
+        const failed =
+          ci && Array.isArray(detail.result?.checks)
+            ? detail.result.checks
+                .filter((c: Data) => c?.passed === false)
+                .map((c: Data) => c.name)
+            : [];
+        return (
+          <div key={version}>
+            <h3>
+              {ci ? '独立测试退回' : '负责人验收退回'}
+              {detail.round != null && ' · 第 ' + detail.round + ' 轮'}
+            </h3>
+            <small>
+              {new Date(occurred_at).toLocaleString('zh-CN')} ·{' '}
+              {ci ? 'CI' : actor}
+              {detail.plan_revision != null &&
+                ' · 方案 v' + detail.plan_revision}
+            </small>
+            {!ci && (
+              <p>
+                {isReworkReason(reason) && (
+                  <strong>{reworkReasons[reason]} · </strong>
+                )}
+                {detail.comment}
+              </p>
+            )}
+            {detail.criterion_id && <p>关联条目 {detail.criterion_id}</p>}
+            {ci && (
+              <p>
+                {failed.length
+                  ? '未通过检查：' + failed.join('、')
+                  : '测试结论：' + (detail.result?.status ?? '未记录')}
+              </p>
+            )}
+            {commit && (
+              <p>
+                提交 <code>{commit}</code>
+              </p>
+            )}
+            {!ci && detail.digest && (
+              <details>
+                <summary>退回的候选摘要</summary>
+                <code>{detail.digest}</code>
+              </details>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
 export function AcceptanceForm({
   busy,
   blocked,
+  criteria,
   submit,
 }: {
   busy: boolean;
   blocked: boolean;
-  submit: (outcome: string, note: string) => Promise<void>;
+  criteria?: Data[];
+  submit: (
+    outcome: string,
+    note: string,
+    fields?: { rework_reason: string; criterion_id?: string },
+  ) => Promise<void>;
 }) {
   const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
+  const [criterion, setCriterion] = useState('');
   return (
     <section>
       <h2>真人验收</h2>
@@ -185,6 +261,38 @@ export function AcceptanceForm({
           onChange={(e) => setNote(e.target.value)}
         />
       </label>
+      {criteria && (
+        <fieldset>
+          <legend>退回返工时填写</legend>
+          <label>
+            返工原因
+            <select value={reason} onChange={(e) => setReason(e.target.value)}>
+              <option value="">请选择</option>
+              {Object.entries(reworkReasons).map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!!criteria.length && (
+            <label>
+              关联需求条目
+              <select
+                value={criterion}
+                onChange={(e) => setCriterion(e.target.value)}
+              >
+                <option value="">整笔交付</option>
+                {criteria.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.id} · {c.acceptance}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </fieldset>
+      )}
       <div className="controls">
         <button
           disabled={busy || blocked || !note.trim()}
@@ -194,8 +302,19 @@ export function AcceptanceForm({
         </button>
         <button
           className="secondary"
-          disabled={busy || !note.trim()}
-          onClick={() => submit('RETURNED', note.trim())}
+          disabled={busy || !note.trim() || (!!criteria && !reason)}
+          onClick={() =>
+            submit(
+              'RETURNED',
+              note.trim(),
+              criteria
+                ? {
+                    rework_reason: reason,
+                    ...(criterion ? { criterion_id: criterion } : {}),
+                  }
+                : undefined,
+            )
+          }
         >
           退回返工
         </button>

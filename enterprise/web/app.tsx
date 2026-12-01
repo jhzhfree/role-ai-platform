@@ -14,7 +14,12 @@ import {
 } from './overview';
 import { Criteria, Delivery, states } from './delivery';
 import { IntakeDetails, IntakeForm, intakeStages } from './intake';
-import { ChangeEvidence, AcceptanceForm, formatCny } from './acceptance';
+import {
+  ChangeEvidence,
+  AcceptanceForm,
+  ReworkHistory,
+  formatCny,
+} from './acceptance';
 import { ExpenseReview, InvoiceEditor, invoiceInputs } from './expenses';
 import {
   actionNames as actions,
@@ -832,7 +837,12 @@ function App() {
                 </button>
               )}
               {chosen.work_pack_version === CHANGE && (
-                <ChangeEvidence item={chosen} />
+                <>
+                  {me.role === 'owner' && (
+                    <ReworkHistory history={chosen.history} />
+                  )}
+                  <ChangeEvidence item={chosen} />
+                </>
               )}
               {chosen.work_pack_version === CHANGE &&
                 chosen.stage === 'ACCEPTED' &&
@@ -872,11 +882,17 @@ function App() {
                         (!chosen.change_review.approval_active ||
                           chosen.change_review.problems.length > 0)
                       }
-                      submit={(outcome, comment) =>
+                      criteria={
+                        chosen.work_pack_version === CHANGE
+                          ? (chosen.candidate.bundle.plan.criteria ?? [])
+                          : undefined
+                      }
+                      submit={(outcome, comment, fields) =>
                         run(() =>
                           command('acceptances', {
                             outcome,
                             comment,
+                            ...fields,
                             evidence_bundle_digest: chosen.candidate.digest,
                           }),
                         )
