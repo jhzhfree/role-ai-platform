@@ -89,9 +89,34 @@ with sync_playwright() as pw:
     owner.get_by_label("办理进度", exact=True).select_option("action")
     applicant.get_by_label("办理进度", exact=True).select_option("action")
     expect(applicant.locator("aside .item").filter(has_text=problem)).to_contain_text("补充材料", timeout=10000)
+    reviewer = login("OWNER_TOKEN")
+    reviewer.set_viewport_size({"width":390, "height":844})
+    reviewer.get_by_role("button", name="需求首次响应").click()
+    reviewer.get_by_role("button", name=re.compile("^待员工补充")).click()
+    waiting = reviewer.locator(".responseRow").filter(has_text=problem)
+    # Find this new request even if older waiting cases already fill earlier pages.
+    while not waiting.count():
+        expect(reviewer.get_by_role("heading", name="等待员工补充的需求")).to_be_visible()
+        if waiting.count():
+            break
+        next_page = reviewer.locator(".responseReport").get_by_role("button", name="下一页")
+        expect(next_page).to_be_enabled()
+        with reviewer.expect_response(lambda r: "group=awaiting_supplement" in r.url):
+            next_page.click()
+    expect(waiting).to_contain_text("要求补充 1 轮 · 已提交 0 轮")
+    expect(waiting).to_contain_text("本轮已等")
+    assert reviewer.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if preview:
+        waiting.scroll_into_view_if_needed()
+        reviewer.screenshot(path=str(Path(preview) / "手机端-待员工补充.png"))
     applicant.get_by_label("补充说明").fill("允许说明原因后提交")
     applicant.get_by_role("button",name="提交补充").click()
     expect(owner.get_by_text("允许说明原因后提交",exact=True)).to_be_visible(timeout=10000)
+    with reviewer.expect_response(lambda r: "group=awaiting_supplement" in r.url):
+        reviewer.get_by_role("button", name="刷新").click()
+    expect(reviewer.get_by_role("heading", name="等待员工补充的需求")).to_be_visible()
+    expect(waiting).to_have_count(0)
+    reviewer.close()
     owner.get_by_label("评估结论").select_option("RECOMMEND")
     owner.get_by_label("评估意见").fill("可在当前项目实施")
     owner.get_by_role("button",name="登记评估").click()
@@ -122,6 +147,7 @@ with sync_playwright() as pw:
     owner.set_viewport_size({"width":390, "height":844})
     owner.get_by_role("button", name=re.compile("^已首次答复")).click()
     row = owner.locator(".responseRow").filter(has_text=problem)
+    expect(row).to_contain_text("要求补充 1 轮 · 已提交 1 轮")
     expect(row).to_contain_text("首次答复于")
     expect(row).to_contain_text("用时")
     assert owner.evaluate("document.documentElement.scrollWidth <= innerWidth")

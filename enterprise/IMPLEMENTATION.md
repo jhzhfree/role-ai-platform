@@ -151,4 +151,8 @@ node scripts/message-card.mjs url https://work.example.com/ACME/enterprise home
 
 计时从员工提交时的 `CaseCreated` 开始，到第一条 `IntakeAssessed` 为止。要求补充、暂缓、拒绝和建议立项均算答复。认领和转交沿用原提交时间，后续再次评估沿用第一次的答复时间。答复前已取消的需求从等待列表移出，答复后关闭的需求保留在已答复样本中。耗时采用自然时间，中位数只使用已答复样本，没有样本时显示「—」。
 
-`GET /v1/intake-responses` 需要当前项目的负责人身份。`group` 默认为 `pending`，可切换为 `answered`。`page` 从 1 开始，每页 12 单，超过末页时返回末页。返回的 `as_of`、汇总值和当页明细取自同一次查询。
+`GET /v1/intake-responses` 需要当前项目的负责人身份。`group` 默认为 `pending`，可切换为 `answered` 或 `awaiting_supplement`。`page` 从 1 开始，每页 12 单，超过末页时返回末页。返回的 `as_of`、汇总值和当页明细取自同一次查询。
+
+「待员工补充」列出当前项目中仍处于补充阶段的有效需求，属于已首次答复需求的一部分。列表按最近一次要求补充的时间从早到晚排序，负责人可以直接打开原单核对评估意见。当前轮的等待时间从这次评估登记起算，使用自然时间。员工提交材料后，刷新即可看到需求移出等待列表，仍可在「已首次答复」查看累计轮次。
+
+每条结论为 `SUPPLEMENT` 的 `IntakeAssessed` 记一次要求补充，每条 `IntakeSupplemented` 记一次员工提交。暂缓、认领、转交和再次查看都不增加轮次。已取消需求退出等待列表，已登记的轮次仍随答复记录保留。

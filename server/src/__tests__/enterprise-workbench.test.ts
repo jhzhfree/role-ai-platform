@@ -204,9 +204,14 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
         .get(responses)
         .set("x-fixture-user", winner);
       expect(report.status).toBe(200);
-      expect(
-        report.body.items.map((item: { id: string }) => item.id),
-      ).toContain(response.body.case_id);
+      expect(report.body.items).toContainEqual(
+        expect.objectContaining({
+          id: response.body.case_id,
+          supplement_rounds: 1,
+          supplements_received: 0,
+          supplement_wait_seconds: expect.any(Number),
+        }),
+      );
       v = supplement.body.version;
       expect((await list(winner, "claimed")).body.items).toHaveLength(1);
       expect((await list(winner, "action")).body.items).toHaveLength(0);

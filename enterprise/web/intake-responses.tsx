@@ -1,10 +1,28 @@
 import React, { useEffect, useState } from 'react';
 import { PageNav } from './overview';
 
-type Group = 'pending' | 'answered';
+const queues = {
+  pending: {
+    label: '待首次答复',
+    title: '等待最久的需求',
+    empty: '目前没有等待首次答复的需求。',
+  },
+  answered: {
+    label: '已首次答复',
+    title: '最近首次答复的需求',
+    empty: '暂无已首次答复的需求。',
+  },
+  awaiting_supplement: {
+    label: '待员工补充',
+    title: '等待员工补充的需求',
+    empty: '目前没有等待员工补充的需求。',
+  },
+} as const;
+type Group = keyof typeof queues;
 type Report = {
   pending: number;
   answered: number;
+  awaiting_supplement: number;
   median_seconds: number | null;
   page: number;
   pages: number;
@@ -17,6 +35,10 @@ type Report = {
     submitted_at: string;
     answered_at: string | null;
     elapsed_seconds: number;
+    supplement_rounds: number;
+    supplements_received: number;
+    supplement_requested_at: string | null;
+    supplement_wait_seconds: number | null;
   }[];
 };
 
@@ -87,9 +109,13 @@ export function IntakeResponses({
         </button>
       </div>
       <h1>需求首次响应</h1>
-      <p>按自然时间统计，从员工提交需求到负责人首次登记评估意见。</p>
+      <p>
+        {group === 'awaiting_supplement'
+          ? '这些需求已收到评估意见。本轮等待从负责人最近一次要求补充时算起。'
+          : '按自然时间统计，从员工提交需求到负责人首次登记评估意见。'}
+      </p>
       <div className="metrics responseMetrics">
-        {(['pending', 'answered'] as const).map((key) => (
+        {(Object.keys(queues) as Group[]).map((key) => (
           <button
             key={key}
             className="metric"
@@ -99,7 +125,7 @@ export function IntakeResponses({
               setPage(1);
             }}
           >
-            <span>{key === 'pending' ? '待首次答复' : '已首次答复'}</span>
+            <span>{queues[key].label}</span>
             <strong>{report?.[key] ?? '—'}</strong>
           </button>
         ))}
@@ -118,9 +144,7 @@ export function IntakeResponses({
         <p role="status">正在读取需求记录…</p>
       ) : (
         <>
-          <h2>
-            {group === 'pending' ? '等待最久的需求' : '最近首次答复的需求'}
-          </h2>
+          <h2>{queues[group].title}</h2>
           <small>截至 {date.format(new Date(report.as_of))}</small>
           {report.items.map((item) => (
             <button
@@ -132,7 +156,13 @@ export function IntakeResponses({
                 <strong>{item.problem}</strong>
                 <small>{item.source_id}</small>
                 <small>提交于 {date.format(new Date(item.submitted_at))}</small>
-                {item.answered_at ? (
+                {group === 'awaiting_supplement' &&
+                item.supplement_requested_at ? (
+                  <small>
+                    本轮要求补充于{' '}
+                    {date.format(new Date(item.supplement_requested_at))}
+                  </small>
+                ) : item.answered_at ? (
                   <small>
                     首次答复于 {date.format(new Date(item.answered_at))}
                   </small>
@@ -143,20 +173,23 @@ export function IntakeResponses({
                       : '待认领'}
                   </small>
                 )}
+                {item.answered_at && (
+                  <small>
+                    要求补充 {item.supplement_rounds} 轮 · 已提交{' '}
+                    {item.supplements_received} 轮
+                  </small>
+                )}
               </span>
               <span>
-                {group === 'pending' ? '已等待 ' : '用时 '}
-                {duration(item.elapsed_seconds)}
+                {group === 'awaiting_supplement' &&
+                item.supplement_wait_seconds !== null
+                  ? '本轮已等 ' + duration(item.supplement_wait_seconds)
+                  : (group === 'pending' ? '已等待 ' : '用时 ') +
+                    duration(item.elapsed_seconds)}
               </span>
             </button>
           ))}
-          {!report.items.length && (
-            <p>
-              {group === 'pending'
-                ? '目前没有等待首次答复的需求。'
-                : '暂无已首次答复的需求。'}
-            </p>
-          )}
+          {!report.items.length && <p>{queues[group].empty}</p>}
           <PageNav page={report.page} pages={report.pages} change={setPage} />
         </>
       )}
