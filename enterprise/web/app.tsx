@@ -1,3 +1,4 @@
+import { ReworkReport } from './rework-report';
 import { IntakeResponses } from './intake-responses';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -562,6 +563,12 @@ function App() {
                 err('');
               }}
             />
+          ) : form === 'rework-report' && me.role === 'owner' ? (
+            <ReworkReport
+              load={get}
+              open={openCase}
+              back={() => resetView(false)}
+            />
           ) : form === 'responses' && me.role === 'owner' ? (
             <IntakeResponses
               load={get}
@@ -926,6 +933,7 @@ function App() {
             <p role="status">{error ? '无法打开此案件。' : '正在读取案件…'}</p>
           ) : (
             <Overview
+              rework={() => show('rework-report')}
               responses={() => show('responses')}
               directory={directory}
               search={filter.trim()}

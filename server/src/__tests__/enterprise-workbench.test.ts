@@ -198,6 +198,15 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
       expect((await assess(peer, "RECOMMEND")).status).toBe(409);
       const supplement = await assess(winner, "SUPPLEMENT");
       expect(supplement.status).toBe(202);
+      const reworkPath = prefix + "/v1/rework-report?reason=UNCLEAR_CRITERION";
+      expect((await request(app).get(reworkPath)).status).toBe(403);
+      const rework = await request(app)
+        .get(reworkPath)
+        .set("x-fixture-user", winner);
+      expect(rework.status).toBe(200);
+      expect(rework.body.counts).toContainEqual(
+        expect.objectContaining({ reason: "ALL" }),
+      );
       const responses = prefix + "/v1/intake-responses?group=answered";
       expect((await request(app).get(responses)).status).toBe(403);
       const report = await request(app)

@@ -529,3 +529,11 @@ button:focus-visible,select:focus-visible,textarea:focus-visible {outline:3px so
 
 .reworkHistory > div {border-top:1px solid var(--border);padding:10px 0;overflow-wrap:anywhere;}
 .reworkHistory h3,.reworkHistory p {margin:6px 0;}
+
+.reportLinks {display:flex;flex-wrap:wrap;gap:6px;}
+.reworkCounts {width:100%;border-collapse:collapse;margin:16px 0;}
+.reworkCounts td,.reworkCounts th {padding:7px 4px;border-bottom:1px solid var(--border);text-align:right;}
+.reworkCounts th:first-child {text-align:left;}
+.reworkCounts button {color:var(--ink);background:transparent;text-align:left;}
+.reworkCounts button[aria-pressed=true] {background:#254570;color:white;}
+@media(max-width:700px) {.overviewHead .sectionTitle {flex-wrap:wrap;}.reworkCounts {font-size:.85rem;}}

@@ -100,6 +100,17 @@ with sync_playwright() as pw:
     if preview := os.getenv("PREVIEW_DIR"):
         Path(preview).mkdir(parents=True, exist_ok=True)
         log.screenshot(path=str(Path(preview) / "手机端-返工记录.png"))
+    page.get_by_role("button",name="返回办理概览").click()
+    page.get_by_role("button",name="项目返工统计").click()
+    page.get_by_role("button",name="验收条件不清",exact=True).click()
+    expect(page.get_by_role("heading",name="验收条件不清明细")).to_be_visible()
+    record = page.locator(".reworkReport .recentCase").filter(has_text=first["source_id"])
+    expect(record).to_contain_text("REQ-1")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if preview:
+        page.screenshot(path=str(Path(preview) / "手机端-项目返工统计.png"))
+    record.click()
+    expect(page.get_by_role("region",name="返工记录")).to_contain_text("示例中没有说明空提示的处理")
     assert not errors, errors
     print("浏览器完成两版候选交付核对与签收", first["source_id"])
     browser.close()
