@@ -198,6 +198,13 @@ it.runIf(process.env.ENTERPRISE_E2E === "1")(
       expect((await assess(peer, "RECOMMEND")).status).toBe(409);
       const supplement = await assess(winner, "SUPPLEMENT");
       expect(supplement.status).toBe(202);
+      const dispatchPath = prefix + "/v1/approval-dispatch?state=QUEUED";
+      expect((await request(app).get(dispatchPath)).status).toBe(403);
+      const dispatch = await request(app)
+        .get(dispatchPath)
+        .set("x-fixture-user", winner);
+      expect(dispatch.status).toBe(200);
+      expect(dispatch.body.counts.ALL).toEqual(expect.any(Number));
       const reworkPath = prefix + "/v1/rework-report?reason=UNCLEAR_CRITERION";
       expect((await request(app).get(reworkPath)).status).toBe(403);
       const rework = await request(app)

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { useReport } from './use-report';
+import React, { useState } from 'react';
 import { reworkReasons } from '../src/rework-reasons';
 import { PageNav } from './overview';
 
@@ -42,36 +43,15 @@ export function ReworkReport({
 }) {
   const [reason, setReason] = useState<Reason>('ALL');
   const [page, setPage] = useState(1);
-  const [refresh, setRefresh] = useState(0);
-  const [result, setResult] = useState<{
-    key: string;
-    report?: Report;
-    error?: string;
-  }>();
   const url = '/v1/rework-report?reason=' + reason + '&page=' + page;
-  const key = url + '#' + refresh;
-  useEffect(() => {
-    let live = true;
-    load(url)
-      .then((report) => {
-        if (live) setResult({ key, report });
-      })
-      .catch((e) => {
-        if (live) setResult({ key, error: String(e) });
-      });
-    return () => {
-      live = false;
-    };
-  }, [load, url, key]);
-  const report = result?.key === key ? result.report : undefined;
-  const error = result?.key === key ? result.error : undefined;
+  const { report, error, refresh } = useReport(load, url);
   return (
     <section className="reworkReport">
       <div className="sectionTitle">
         <button className="secondary" onClick={back}>
           返回概览
         </button>
-        <button className="secondary" onClick={() => setRefresh((n) => n + 1)}>
+        <button className="secondary" onClick={refresh}>
           刷新
         </button>
       </div>

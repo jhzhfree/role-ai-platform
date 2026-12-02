@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { ok, sampleChange } from '../scripts/pilot.mjs';
+import { call, ok, sampleChange } from '../scripts/pilot.mjs';
 
 // Separate tenant and a real API without an automatic worker: step each external boundary deliberately.
 test('审批派发、回执丢失和有效期对员工与负责人一致可见', async (t) => {
@@ -117,9 +118,42 @@ test('审批派发、回执丢失和有效期对员工与负责人一致可见',
       );
     }
     assert.equal((await get(path, employee)).actions, undefined);
+    const all = await get('/v1/approval-dispatch');
+    const row = all.items.find((item) => item.id === id);
+    if (expected === 'DELIVERED') assert.equal(row, undefined);
+    else {
+      assert.equal(row.state, expected);
+      assert.ok(row.requested_at && row.elapsed_seconds >= 0);
+      assert.ok(all.counts[expected] >= 1);
+      assert.ok(
+        (await get('/v1/approval-dispatch?state=' + expected)).items.some(
+          (item) => item.id === id,
+        ),
+      );
+    }
   }
-  const live = await initiate(60000);
+  const live = await initiate(3600000);
   await state(live, 'QUEUED');
+  for (const token of [employee, process.env.FINANCE_TOKEN]) {
+    assert.equal(
+      (await call('/v1/approval-dispatch', { base, token })).status,
+      403,
+    );
+  }
+  for (const query of ['state=DELIVERED', 'page=0']) {
+    assert.equal(
+      (await call('/v1/approval-dispatch?' + query, { base, token: owner }))
+        .status,
+      400,
+    );
+  }
+  if (process.env.OA_DISPATCH_BROWSER === '1') {
+    await promisify(execFile)('python3', [
+      fileURLToPath(new URL('./ui_approval_dispatch.py', import.meta.url)),
+      base,
+      live.id,
+    ]);
+  }
   const dispatch = advance(live.id);
   try {
     await Promise.race([
@@ -153,4 +187,17 @@ test('审批派发、回执丢失和有效期对员工与负责人一致可见',
     'REVOKED',
   );
   assert.equal(sends, 1);
+  assert.equal((await get('/v1/approval-dispatch')).counts.ALL, 0);
+  const ids = [];
+  for (let i = 0; i < 13; i++) ids.push((await initiate(3600000)).id);
+  const first = await get('/v1/approval-dispatch?state=QUEUED');
+  const last = await get('/v1/approval-dispatch?state=QUEUED&page=99');
+  assert.deepEqual(
+    [first.counts.ALL, first.items.length, last.page, last.pages],
+    [13, 12, 2, 2],
+  );
+  assert.deepEqual(
+    [...first.items, ...last.items].map((row) => row.id),
+    ids,
+  );
 });

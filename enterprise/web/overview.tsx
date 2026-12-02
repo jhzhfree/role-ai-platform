@@ -55,6 +55,7 @@ export function Overview({
   open,
   filter,
   change,
+  dispatch,
   rework,
   responses,
   loading,
@@ -67,6 +68,7 @@ export function Overview({
   open: (id: string) => void;
   filter: QueueFilter;
   change: (filter: QueueFilter) => void;
+  dispatch: () => void;
   rework: () => void;
   responses: () => void;
   loading: boolean;
@@ -89,6 +91,9 @@ export function Overview({
           <h1>办理概览</h1>
           {role === 'owner' && (
             <div className="reportLinks">
+              <button className="secondary" onClick={dispatch}>
+                OA 请示派发
+              </button>
               <button className="secondary" onClick={rework}>
                 项目返工统计
               </button>

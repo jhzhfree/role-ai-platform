@@ -1,3 +1,4 @@
+import { approvalDispatch } from './approval-dispatch';
 import { reworkReport } from './rework-report';
 import { intakeResponses } from './intake-responses';
 import { caseDirectory } from './case-directory';
@@ -140,6 +141,8 @@ async function route(req: IncomingMessage): Promise<Reply> {
   if (method === 'GET' && path === '/v1/work-packs') return { body: packs };
   if (method === 'GET' && path === '/v1/me')
     return { body: { id: a.id, role: a.role, project: a.project, packs } };
+  if (method === 'GET' && path === '/v1/approval-dispatch')
+    return { body: await tx(a.tenant, db => approvalDispatch(db, a, url.searchParams), true) };
   if (method === 'GET' && path === '/v1/rework-report')
     return { body: await tx(a.tenant, db => reworkReport(db, a, url.searchParams), true) };
   if (method === 'GET' && path === '/v1/intake-responses')
